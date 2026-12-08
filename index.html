@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Build a thoughtful, personalized travel itinerary with TRIPMATE.">
+  <title>TRIPMATE — Your trip, thoughtfully planned</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="#top"><span class="brand-mark">T</span> TRIPMATE</a><span class="top-note">TRAVEL BETTER. WANDER FURTHER.</span><a class="top-link" href="#planner">Plan a trip <span>↗</span></a></header>
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy"><div class="eyebrow"><span class="spark">✦</span> YOUR PERSONAL TRAVEL COMPANION</div><h1>Less planning.<br><em>More discovering.</em></h1><p class="hero-text">Tell us what moves you. TRIPMATE shapes it into a trip worth remembering.</p><a class="primary-link" href="#planner">Create your itinerary <span>↓</span></a><div class="hero-foot"><span class="live-dot"></span> Made around the way you love to travel</div></div>
+      <div class="hero-photo" role="img" aria-label="Mountain lake surrounded by dramatic peaks"><div class="photo-tag"><span>✦</span><div><b>Find your somewhere</b><small>The world is waiting</small></div></div></div>
+    </section>
+    <section class="planner-section" id="planner"><div class="section-intro"><div class="eyebrow">01 — LET'S GET TO KNOW YOUR TRIP</div><h2>Your next story<br>starts here.</h2><p>A few details are all we need to get started.</p></div>
+      <form id="trip-form" class="planner-card">
+        <div class="form-grid">
+          <label class="field field-wide"><span>Where do you want to go?</span><input name="destination" placeholder="e.g. Madeira, Portugal" required maxlength="100"></label>
+          <label class="field"><span>How many days?</span><select name="days"><option value="3">3 days</option><option value="5" selected>5 days</option><option value="7">7 days</option><option value="10">10 days</option><option value="14">14 days</option></select></label>
+          <label class="field"><span>Who's travelling?</span><select name="party"><option>Solo</option><option selected>Two adults</option><option>Family</option><option>Friends</option></select></label>
+          <label class="field"><span>Your travel style</span><select name="style"><option value="A balanced mix of nature, culture and local experiences">A bit of everything</option><option value="Hiking, nature and outdoor adventures">Nature & hiking</option><option value="Culture, history and architecture">Culture & history</option><option value="Food, cafés and local cuisine">Food & local life</option><option value="Relaxation, beaches and slow travel">Relax & unwind</option><option value="Adventure and active experiences">Adventure</option></select></label>
+          <label class="field"><span>Your budget</span><select name="budget"><option>Budget</option><option selected>Moderate</option><option>Comfort</option><option>Luxury</option></select></label>
+          <label class="field"><span>How will you get around?</span><select name="transport"><option>Public transport</option><option>Rental car</option><option>My own car</option><option>Walking and local transport</option><option>Not sure yet</option></select></label>
+          <label class="field"><span>Daily pace</span><select name="pace"><option>Relaxed</option><option selected>Balanced</option><option>Full days, see as much as possible</option></select></label>
+          <label class="field field-wide"><span>Anything else we should know? <small>Optional</small></span><textarea name="notes" rows="3" placeholder="Interests, must-see places, accessibility needs, dates…"></textarea></label>
+        </div>
+        <div class="form-bottom"><p><span>✦</span> Your itinerary is created around your preferences.</p><button class="submit-button" type="submit"><span class="button-label">Create my itinerary</span><span class="button-arrow">↗</span></button></div>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+    <section id="results" class="results-section" hidden><div class="results-heading"><div><div class="eyebrow">02 — YOUR TRIPMATE ITINERARY</div><h2 id="result-title">Your trip, coming together.</h2></div><button id="new-trip" class="secondary-button" type="button">← Edit trip</button></div><div id="result-content" class="result-content"></div><p class="disclaimer">TRIPMATE uses AI-assisted research to help you plan. Opening hours, transport, trail conditions, prices and availability can change. Verify important details with official providers before travelling.</p></section>
+  </main>
+  <footer><a class="brand" href="#top"><span class="brand-mark">T</span> TRIPMATE</a><span>Made for curious people.</span><span>© 2026 TRIPMATE</span></footer>
+  <script src="/app.js"></script>
+</body></html>
