@@ -1,7 +1,6 @@
-const json = (statusCode, body) => ({
-  statusCode,
+const json = (statusCode, body) => new Response(JSON.stringify(body), {
+  status: statusCode,
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-  body: JSON.stringify(body)
 });
 
 export default async (request) => {
