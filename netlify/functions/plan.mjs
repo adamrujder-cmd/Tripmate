@@ -1,39 +1,64 @@
 
-// Modern Netlify Functions (default export) must return a standard Response object.
+// Modern Netlify Functions must return a standard Response object.
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
-  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  headers: {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  }
 });
 
-// Netlify stops synchronous functions after 60 seconds, so give up on OpenAI a little earlier.
 const UPSTREAM_TIMEOUT_MS = 55_000;
 
 const parseItinerary = (text) => {
-  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  try { return JSON.parse(cleaned); } catch {}
+  const cleaned = text
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
+
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
-  if (start === -1 || end <= start) throw new Error('No JSON object found');
+
+  if (start === -1 || end <= start) {
+    throw new Error('No JSON object found');
+  }
+
   return JSON.parse(cleaned.slice(start, end + 1));
 };
 
 export default async (request) => {
-  if (request.method !== 'POST') return json(405, { error: 'Method not allowed.' });
+  if (request.method !== 'POST') {
+    return json(405, { error: 'Method not allowed.' });
+  }
 
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return json(503, { error: 'The AI planner is not configured yet. Add OPENAI_API_KEY in Netlify environment variables.' });
+
+  if (!apiKey) {
+    return json(503, {
+      error: 'The AI planner is not configured yet. Add OPENAI_API_KEY in Netlify environment variables.'
+    });
+  }
 
   let trip;
+
   try {
     trip = await request.json();
   } catch {
-    return json(400, { error: 'Please check the trip details and try again.' });
+    return json(400, {
+      error: 'Please check the trip details and try again.'
+    });
   }
 
   const destination = String(trip.destination || '').trim().slice(0, 100);
   const days = Math.min(14, Math.max(1, Number.parseInt(trip.days, 10) || 5));
 
-  if (!destination) return json(400, { error: 'Please enter a destination.' });
+  if (!destination) {
+    return json(400, { error: 'Please enter a destination.' });
+  }
 
   const brief = {
     destination,
@@ -51,12 +76,13 @@ export default async (request) => {
   const instructions = `You are TRIPMATE, a careful travel itinerary planner. Create a useful, realistic day-by-day itinerary from the user's preferences.
 
 IMPORTANT SEASONAL PLANNING:
+
 The travel month and season preference are essential parts of the trip request. Research the destination's actual seasonal conditions and adapt the itinerary accordingly.
 
 1. Consider the destination's location and hemisphere. Do not assume that summer, winter or traditional four-season patterns apply everywhere.
 2. Research destination-specific weather patterns, rainy and dry seasons, monsoons where relevant, temperatures, daylight hours and seasonal conditions.
 3. Consider how the season affects hiking trails, beaches, swimming, outdoor activities, mountain access, road conditions and nature experiences.
-4. Check seasonal opening periods, closures, transport availability and any relevant restrictions.
+4. Check seasonal opening periods, closures, transport availability and relevant restrictions.
 5. Explain likely differences in visitor numbers, crowds, accommodation prices and general travel costs.
 6. If the user selects a specific month, plan for that month. Do not silently move the trip to another month.
 7. If the month is flexible and the preference is to recommend the best season, recommend the most suitable travel period for the user's interests and explain why.
@@ -70,6 +96,7 @@ The travel month and season preference are essential parts of the trip request. 
 10. Never invent seasonal facts. Use web search to verify important information. If reliable information is unavailable, clearly say that the detail needs checking.
 
 TRIP PLANNING:
+
 Use web search to research real places and current official or trusted information. Never invent a venue, trail, transport service, URL, opening hours, price, distance or travel time. If a detail cannot be verified, say it needs checking rather than guessing.
 
 Keep each day geographically sensible and avoid overloading the schedule. Respect the selected transport, budget, travel style and daily pace. Include practical alternatives when seasonal weather could affect the plan.
@@ -83,21 +110,22 @@ Include 3-5 stops per day, with meal and rest breaks where sensible. Do not clai
     const upstream = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
-        'Authorization': \`Bearer \${apiKey}\`,
+        'Authorization': 'Bearer ' + apiKey,
         'Content-Type': 'application/json'
       },
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL || 'gpt-5.4-mini',
         tools: [{ type: 'web_search' }],
-        instructions,
-        input: \`Plan this trip using current research. User preferences: \${JSON.stringify(brief)}\`,
+        instructions: instructions,
+        input: 'Plan this trip using current research. User preferences: ' + JSON.stringify(brief),
         max_output_tokens: 5000,
         store: false
       })
     });
 
     let raw;
+
     try {
       raw = await upstream.json();
     } catch {
@@ -106,11 +134,21 @@ Include 3-5 stops per day, with meal and rest breaks where sensible. Do not clai
 
     if (!upstream.ok) {
       const message = raw?.error?.message || 'The AI service could not complete the request.';
-      console.error(\`OpenAI request failed with status \${upstream.status}: \${message}\`);
-      return json(upstream.status === 429 ? 429 : 502, { error: message });
+
+      console.error(
+        'OpenAI request failed with status ' + upstream.status + ': ' + message
+      );
+
+      return json(upstream.status === 429 ? 429 : 502, {
+        error: message
+      });
     }
 
-    if (!raw) return json(502, { error: 'The AI service returned an unreadable response. Please try again.' });
+    if (!raw) {
+      return json(502, {
+        error: 'The AI service returned an unreadable response. Please try again.'
+      });
+    }
 
     const outputText = raw.output_text || (raw.output || [])
       .flatMap(item => item.content || [])
@@ -119,16 +157,27 @@ Include 3-5 stops per day, with meal and rest breaks where sensible. Do not clai
       .join('\n');
 
     if (!outputText) {
-      console.error(\`OpenAI returned no output text (status: \${raw.status || 'unknown'})\`);
-      return json(502, { error: 'The AI returned an empty itinerary. Please try again.' });
+      console.error(
+        'OpenAI returned no output text (status: ' + (raw.status || 'unknown') + ')'
+      );
+
+      return json(502, {
+        error: 'The AI returned an empty itinerary. Please try again.'
+      });
     }
 
     let itinerary;
+
     try {
       itinerary = parseItinerary(outputText);
     } catch {
-      console.error(\`Could not parse itinerary JSON (response status: \${raw.status || 'unknown'})\`);
-      return json(502, { error: 'The AI response could not be formatted as an itinerary. Please try again.' });
+      console.error(
+        'Could not parse itinerary JSON (response status: ' + (raw.status || 'unknown') + ')'
+      );
+
+      return json(502, {
+        error: 'The AI response could not be formatted as an itinerary. Please try again.'
+      });
     }
 
     return json(200, { itinerary });
@@ -136,11 +185,20 @@ Include 3-5 stops per day, with meal and rest breaks where sensible. Do not clai
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
       console.error('OpenAI request timed out');
-      return json(504, { error: 'The AI planner took too long to respond. Please try again, or plan fewer days.' });
+
+      return json(504, {
+        error: 'The AI planner took too long to respond. Please try again, or plan fewer days.'
+      });
     }
 
-    console.error('Could not reach OpenAI:', error?.message || error);
-    return json(502, { error: 'Could not reach the AI service. Please try again in a moment.' });
+    console.error(
+      'Could not reach OpenAI:',
+      error?.message || error
+    );
+
+    return json(502, {
+      error: 'Could not reach the AI service. Please try again in a moment.'
+    });
   }
 };
 
