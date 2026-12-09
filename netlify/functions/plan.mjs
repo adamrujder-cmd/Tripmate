@@ -1,8 +1,21 @@
-const json = (statusCode, body) => ({
-  statusCode,
-  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-  body: JSON.stringify(body)
+// Modern Netlify Functions (default export) must return a standard Response object.
+const json = (status, body) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
 });
+
+// Netlify stops synchronous functions after 60 seconds, so give up on OpenAI a little earlier
+// and return a JSON error instead of letting the platform respond with an HTML error page.
+const UPSTREAM_TIMEOUT_MS = 55_000;
+
+const parseItinerary = (text) => {
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try { return JSON.parse(cleaned); } catch {}
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end <= start) throw new Error('No JSON object found');
+  return JSON.parse(cleaned.slice(start, end + 1));
+};
 
 export default async (request) => {
   if (request.method !== 'POST') return json(405, { error: 'Method not allowed.' });
@@ -32,6 +45,7 @@ export default async (request) => {
     const upstream = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL || 'gpt-5.4-mini',
         tools: [{ type: 'web_search' }],
@@ -41,22 +55,33 @@ export default async (request) => {
         store: false
       })
     });
-    const raw = await upstream.json();
+    let raw;
+    try { raw = await upstream.json(); } catch { raw = null; }
     if (!upstream.ok) {
       const message = raw?.error?.message || 'The AI service could not complete the request.';
+      console.error(`OpenAI request failed with status ${upstream.status}: ${message}`);
       return json(upstream.status === 429 ? 429 : 502, { error: message });
     }
+    if (!raw) return json(502, { error: 'The AI service returned an unreadable response. Please try again.' });
     const outputText = raw.output_text || (raw.output || []).flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text).join('\n');
-    if (!outputText) return json(502, { error: 'The AI returned an empty itinerary. Please try again.' });
+    if (!outputText) {
+      console.error(`OpenAI returned no output text (status: ${raw.status || 'unknown'})`);
+      return json(502, { error: 'The AI returned an empty itinerary. Please try again.' });
+    }
     let itinerary;
     try {
-      const cleaned = outputText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-      itinerary = JSON.parse(cleaned);
+      itinerary = parseItinerary(outputText);
     } catch {
+      console.error(`Could not parse itinerary JSON (response status: ${raw.status || 'unknown'})`);
       return json(502, { error: 'The AI response could not be formatted as an itinerary. Please try again.' });
     }
     return json(200, { itinerary });
-  } catch {
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      console.error('OpenAI request timed out');
+      return json(504, { error: 'The AI planner took too long to respond. Please try again, or plan fewer days.' });
+    }
+    console.error('Could not reach OpenAI:', error?.message || error);
     return json(502, { error: 'Could not reach the AI service. Please try again in a moment.' });
   }
 };

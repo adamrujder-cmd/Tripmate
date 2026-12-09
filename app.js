@@ -15,7 +15,11 @@ form.addEventListener('submit', async (event) => {
     const response = await fetch('/.netlify/functions/plan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
-    const payload = await response.json();
+    const text = await response.text();
+    let payload;
+    try { payload = JSON.parse(text); } catch {
+      throw new Error(`The AI planner returned an unexpected response (HTTP ${response.status}). Please try again in a moment.`);
+    }
     if (!response.ok) throw new Error(payload.error || 'Something went wrong. Please try again.');
     renderItinerary(payload.itinerary, data.destination);
     results.hidden = false;
