@@ -1,2 +1,3 @@
 # Tripmate
 AI - powered personalised travel planner 
+Building the future of travel.
