@@ -76,7 +76,7 @@ export default async (request) => {
   try {
     await updateJob({
       status: "processing",
-      error_text: null
+      error: null
     });
 
     const origin = new URL(request.url).origin;
@@ -113,7 +113,7 @@ export default async (request) => {
     await updateJob({
       status: "completed",
       result: payload.itinerary,
-      error_text: null,
+      error: null,
       completed_at: new Date().toISOString()
     });
 
@@ -128,7 +128,7 @@ export default async (request) => {
     try {
       await updateJob({
         status: "failed",
-        error_text: error.message.slice(0, 1000),
+        error: error.message.slice(0, 1000),
         completed_at: new Date().toISOString()
       });
     } catch (updateError) {
