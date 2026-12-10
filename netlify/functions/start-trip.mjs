@@ -16,9 +16,7 @@ export default async (request) => {
   const secretKey = process.env.SUPABASE_SECRET_KEY;
 
   if (!supabaseUrl || !secretKey) {
-    return json(503, {
-      error: "Database connection is not configured."
-    });
+    return json(503, { error: "Database connection is not configured." });
   }
 
   let trip;
@@ -35,15 +33,10 @@ export default async (request) => {
     return json(400, { error: "Please enter a destination." });
   }
 
-  const days = Math.min(14, Math.max(
-    1,
-    Number.parseInt(trip.days, 10) || 5
-  ));
-
   const input = {
     destination: destination.slice(0, 100),
     accommodation: String(trip.accommodation || "").slice(0, 180),
-    days,
+    days: Math.min(14, Math.max(1, Number.parseInt(trip.days, 10) || 5)),
     travelMonth: String(trip.travelMonth || "Flexible / not decided").slice(0, 40),
     seasonPreference: String(trip.seasonPreference || "Recommend the best season").slice(0, 60),
     party: String(trip.party || "Two adults").slice(0, 40),
@@ -54,44 +47,78 @@ export default async (request) => {
     notes: String(trip.notes || "").slice(0, 1000)
   };
 
+  const headers = {
+    "apikey": secretKey,
+    "Authorization": `Bearer ${secretKey}`,
+    "Content-Type": "application/json"
+  };
+
+  let jobId;
+
   try {
     const response = await fetch(`${supabaseUrl}/rest/v1/trip_jobs`, {
       method: "POST",
       headers: {
-        "apikey": secretKey,
-        "Content-Type": "application/json",
+        ...headers,
         "Prefer": "return=representation"
       },
-      body: JSON.stringify({
-        status: "queued",
-        input
-      })
+      body: JSON.stringify({ status: "queued", input })
     });
 
     if (!response.ok) {
-      const details = await response.text();
-      console.error("[TRIPMATE] Database insert failed", response.status, details);
+      console.error("[TRIPMATE] Database insert failed", response.status, await response.text());
       return json(502, { error: "Could not create your trip. Please try again." });
     }
 
     const rows = await response.json();
+    jobId = rows?.[0]?.id;
 
-    if (!rows.length || !rows[0].id) {
+    if (!jobId) {
       return json(502, { error: "The trip could not be saved." });
     }
 
-    console.info("[TRIPMATE] Trip job created", {
-      jobId: rows[0].id,
-      destination: input.destination
+    const backgroundUrl = new URL(
+      "/.netlify/functions/process-trip-background",
+      request.url
+    );
+
+    const backgroundResponse = await fetch(backgroundUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId })
     });
 
-    return json(200, {
-      jobId: rows[0].id,
+    if (backgroundResponse.status !== 202) {
+      const details = await backgroundResponse.text();
+
+      await fetch(`${supabaseUrl}/rest/v1/trip_jobs?id=eq.${jobId}`, {
+        method: "PATCH",
+        headers: { ...headers, "Prefer": "return=minimal" },
+        body: JSON.stringify({
+          status: "failed",
+          error: "Could not start background processing.",
+          updated_at: new Date().toISOString(),
+          completed_at: new Date().toISOString()
+        })
+      });
+
+      console.error("[TRIPMATE] Background trigger failed", {
+        status: backgroundResponse.status,
+        details
+      });
+
+      return json(502, { error: "The trip was saved but processing could not start. Please try again." });
+    }
+
+    console.info("[TRIPMATE] Background processing accepted", { jobId });
+
+    return json(202, {
+      jobId,
       status: "queued"
     });
 
   } catch (error) {
-    console.error("[TRIPMATE] Database request failed", error.message);
-    return json(502, { error: "Database connection failed." });
+    console.error("[TRIPMATE] Start trip failed", error.message);
+    return json(502, { error: "Could not start your trip. Please try again." });
   }
 };
