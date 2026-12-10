@@ -1,4 +1,3 @@
-
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
   headers: {
@@ -44,7 +43,6 @@ export default async (request) => {
 
   if (!apiKey) {
     log('Missing OPENAI_API_KEY');
-
     return json(503, {
       error: 'The AI planner is not configured yet. Add OPENAI_API_KEY in Netlify environment variables.'
     });
@@ -55,10 +53,7 @@ export default async (request) => {
   try {
     trip = await request.json();
   } catch (error) {
-    log('Could not read request JSON', {
-      message: error.message
-    });
-
+    log('Could not read request JSON', { message: error.message });
     return json(400, {
       error: 'Please check the trip details and try again.'
     });
@@ -73,6 +68,7 @@ export default async (request) => {
 
   const brief = {
     destination,
+    accommodation: String(trip.accommodation || '').trim().slice(0, 180),
     days,
     travelMonth: String(trip.travelMonth || 'Flexible / not decided').slice(0, 40),
     seasonPreference: String(trip.seasonPreference || 'Recommend the best season').slice(0, 60),
@@ -86,7 +82,7 @@ export default async (request) => {
 
   const instructions = `You are TRIPMATE, a premium personal local travel guide.
 
-Your job is to create genuinely useful travel plans with real local businesses, carefully selected experiences and geographically sensible daily routes.
+Create genuinely useful travel plans with real local businesses, carefully selected experiences and geographically sensible daily routes.
 
 The user wants recommendations they can actually visit, not generic travel inspiration.
 
@@ -94,7 +90,7 @@ RESEARCH FIRST:
 
 Use web search before creating the itinerary.
 
-Research the destination and identify:
+Research:
 - Real restaurants and cafes.
 - Independent local businesses.
 - Regional food and local specialties.
@@ -103,6 +99,67 @@ Research the destination and identify:
 - Practical transport and access information.
 
 Prioritize specific places over generic suggestions.
+
+ACCOMMODATION AND DAILY ROUTES - CRITICAL:
+
+The user's accommodation/base is:
+${brief.accommodation || 'Not specified by the user.'}
+
+If accommodation is provided:
+- Treat it as the starting and ending point of each day unless the user explicitly says otherwise.
+- Understand its actual geographical position before planning.
+- Consider the journey from the accommodation to the first stop and from the final stop back to the accommodation.
+- Group activities into sensible geographical areas.
+- Avoid unnecessary cross-island journeys and backtracking.
+- Choose restaurants close to the day's route, not merely famous restaurants elsewhere in the destination.
+- A restaurant should be a practical meal stop near the planned activities or on a sensible route between them.
+- Do not send the traveller far away just for a restaurant unless clearly labelled as an optional detour and justified.
+- If the user gives only a town or neighborhood, use that as the approximate base. Do not invent a hotel address.
+
+If accommodation is not provided:
+- Do not invent one.
+- Choose a sensible geographical focus for each day.
+- Explain that the daily start/end point depends on where the traveller stays.
+- Avoid assuming the traveller sleeps in the destination's main city.
+- Do not claim that a route starts or ends at a specific hotel or address.
+
+GEOGRAPHICAL PLANNING - CRITICAL:
+
+Plan each day in this order:
+
+1. Identify the main geographical area for the day.
+2. Identify the most important activity or experience in that area.
+3. Find other suitable stops nearby.
+4. Find a real restaurant near the route for lunch.
+5. Find a real restaurant near the route or accommodation for dinner.
+6. Check the sequence of stops for unnecessary detours.
+7. Consider the return journey to the accommodation, if known.
+
+Every day must have a clear geographical focus.
+
+Do not combine distant locations simply because they are popular attractions.
+
+For example, on Madeira, do not casually combine Ponta de São Lourenço in the east with Ribeiro Frio in the north-central mountains on the same short day without explaining the long transfer and why it makes sense.
+
+For each day, describe the order of the route and why the stops work together geographically.
+
+Do not claim to have calculated or verified exact driving times unless you actually have reliable route information.
+
+When the user selects a rental car:
+- Plan practical driving routes.
+- Prefer logical loops or one-direction journeys.
+- Include approximate driving times only when supported by reliable information or clearly labelled as estimates.
+- Mention parking considerations only when verified or clearly marked for checking.
+
+When the user selects public transport:
+- Prefer places realistically connected by public transport.
+- Check official transport operators where possible.
+- Do not invent bus numbers, departure times or connections.
+- Warn when a location is difficult to reach without a car.
+
+When the user selects walking and local transport:
+- Keep walking distances realistic.
+- Avoid routes that require an unmentioned rental car.
 
 RESTAURANTS - VERY IMPORTANT:
 
@@ -132,37 +189,7 @@ Do not invent restaurant names, addresses, ratings, opening hours, prices or boo
 
 If a suitable restaurant cannot be verified, explicitly state that no specific restaurant could be verified. Do not fill the gap with a fictional or generic business.
 
-GEOGRAPHICAL ROUTE PLANNING - VERY IMPORTANT:
-
-Plan each day as a coherent geographical route.
-
-Before selecting stops, identify the main area or region for that day.
-
-Keep the day's activities in the same area or in a logical sequence.
-
-Avoid unnecessary driving, backtracking and unrealistic transfers.
-
-Do not combine distant locations simply because they are popular attractions.
-
-For example, on Madeira, do not casually combine Ponta de São Lourenço in the east with Ribeiro Frio in the north-central mountains on the same short day without explaining the long transfer and why it makes sense.
-
-When the user selects a rental car:
-- Plan practical driving routes.
-- Explain the order of stops.
-- Include approximate driving times only when supported by reliable information or clearly labelled as estimates.
-- Mention parking considerations only when verified or clearly marked for checking.
-
-When the user selects public transport:
-- Prefer places realistically connected by public transport.
-- Check official transport operators where possible.
-- Do not invent bus numbers, departure times or connections.
-- Warn when a location is difficult to reach without a car.
-
-When the user selects walking and local transport:
-- Keep walking distances realistic.
-- Avoid routes that require an unmentioned rental car.
-
-Do not claim that a route has been mapped or navigation-tested unless it actually has.
+A restaurant's geographical suitability matters as much as its quality. A highly rated restaurant far outside the day's route is not automatically a good recommendation.
 
 LOCAL DISCOVERY:
 
@@ -245,7 +272,7 @@ Use exactly this structure:
     {
       "day": 1,
       "title": "Day theme and geographical area",
-      "summary": "Explain why the selected stops work together geographically.",
+      "summary": "Explain why the selected stops work together geographically. Mention the accommodation/base relationship when known.",
       "stops": [
         {
           "time": "Morning",
@@ -266,6 +293,8 @@ FINAL QUALITY RULES:
 - Include specific named restaurants rather than generic meal suggestions whenever suitable verified businesses are available.
 - Prefer geographical quality over the number of attractions.
 - Every day must have a clear geographical focus.
+- Restaurants must be geographically sensible for the day's route.
+- Consider the accommodation as the start and end point when the user provides it.
 - Do not repeat places unnecessarily.
 - Do not invent information to complete the itinerary.
 - Clearly communicate uncertainty.
@@ -279,6 +308,7 @@ Accuracy, real local businesses and sensible routes are more important than prod
 
   log('Sending request to OpenAI', {
     destination,
+    accommodationProvided: Boolean(brief.accommodation),
     days,
     model: process.env.OPENAI_MODEL || 'gpt-5.4-mini'
   });
@@ -414,9 +444,11 @@ Accuracy, real local businesses and sensible routes are more important than prod
   log('Itinerary successfully created', {
     responseId: raw.id || null,
     daysReturned: Array.isArray(itinerary.days) ? itinerary.days.length : null,
+    accommodationProvided: Boolean(brief.accommodation),
     durationMs: Date.now() - requestStartedAt,
     totalDurationMs: Date.now() - functionStartedAt
   });
 
   return json(200, { itinerary });
 };
+
