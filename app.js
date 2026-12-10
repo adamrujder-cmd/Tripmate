@@ -1,4 +1,6 @@
+
 const MAPBOX_ACCESS_TOKEN = "pk.eyJ1IjoiYWRhbXJ1amRlciIsImEiOiJjbXhoemdydGIwM3o4MzBzYWIwdTF3bnRrIn0.pTcqJ9SGR99siVFKEvZ8JQ";
+
 const form = document.querySelector('#trip-form');
 const statusBox = document.querySelector('#status');
 const button = form.querySelector('button[type="submit"]');
@@ -6,11 +8,10 @@ const results = document.querySelector('#results');
 const resultContent = document.querySelector('#result-content');
 const resultTitle = document.querySelector('#result-title');
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function readJson(response) {
   const text = await response.text();
-
   try {
     return JSON.parse(text);
   } catch {
@@ -38,7 +39,7 @@ async function createTrip(data) {
   return payload.jobId;
 }
 
-async function waitForTrip(jobId, destination) {
+async function waitForTrip(jobId) {
   const maxWait = 10 * 60 * 1000;
   const startedAt = Date.now();
 
@@ -67,16 +68,18 @@ async function waitForTrip(jobId, destination) {
     }
 
     if (payload.status === 'queued') {
-      statusBox.textContent = 'Your trip is in the queue. TRIPMATE will start researching shortly…';
+      statusBox.textContent =
+        'Your trip is in the queue. TRIPMATE will start researching shortly…';
     } else if (payload.status === 'processing') {
-      statusBox.textContent = 'TRIPMATE is researching destinations, activities and restaurants. Please wait…';
+      statusBox.textContent =
+        'TRIPMATE is researching destinations, activities and restaurants. Please wait…';
     }
   }
 
   throw new Error('This is taking longer than expected. Please try again.');
 }
 
-form.addEventListener('submit', async (event) => {
+form.addEventListener('submit', async event => {
   event.preventDefault();
 
   const data = Object.fromEntries(new FormData(form).entries());
@@ -88,9 +91,10 @@ form.addEventListener('submit', async (event) => {
 
   try {
     const jobId = await createTrip(data);
-    const itinerary = await waitForTrip(jobId, data.destination);
+    const itinerary = await waitForTrip(jobId);
 
     renderItinerary(itinerary, data.destination);
+
     results.hidden = false;
     results.scrollIntoView({ behavior: 'smooth', block: 'start' });
     statusBox.textContent = '';
@@ -114,6 +118,7 @@ function renderItinerary(plan, destination) {
   if (plan.introduction) {
     const intro = document.createElement('article');
     intro.className = 'day-card';
+
     const p = document.createElement('p');
     p.textContent = plan.introduction;
     intro.append(p);
@@ -167,9 +172,124 @@ function renderItinerary(plan, destination) {
 
   if (!plan.days || !plan.days.length) {
     const p = document.createElement('p');
-    p.textContent = 'The response did not contain a day-by-day plan. Please try again.';
+    p.textContent =
+      'The response did not contain a day-by-day plan. Please try again.';
     resultContent.append(p);
   }
+
+  addMapToTrip(plan, destination);
+}
+
+async function addMapToTrip(plan, destination) {
+  const section = document.createElement('section');
+  section.className = 'day-card trip-map-section';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Explore your trip on the map';
+  section.append(heading);
+
+  const mapElement = document.createElement('div');
+  mapElement.id = 'trip-map';
+  mapElement.style.width = '100%';
+  mapElement.style.height = '420px';
+  mapElement.style.borderRadius = '12px';
+  section.append(mapElement);
+
+  const message = document.createElement('p');
+  message.textContent = 'Finding your places on the map…';
+  section.append(message);
+
+  resultContent.prepend(section);
+
+  if (!window.mapboxgl) {
+    message.textContent = 'Mapbox could not be loaded. Please try again later.';
+    return;
+  }
+
+  mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
+
+  const map = new mapboxgl.Map({
+    container: 'trip-map',
+    style: 'mapbox://styles/mapbox/streets-v12',
+    center: [0, 20],
+    zoom: 1.5
+  });
+
+  map.addControl(new mapboxgl.NavigationControl());
+
+  map.on('load', async () => {
+    const stops = (plan.days || []).flatMap(day =>
+      (day.stops || []).map(stop => ({
+        ...stop,
+        day: day.day
+      }))
+    ).filter(stop => stop.name).slice(0, 12);
+
+    const bounds = new mapboxgl.LngLatBounds();
+    const sessionToken = crypto.randomUUID();
+    let found = 0;
+
+    for (const stop of stops) {
+      try {
+        const url = new URL(
+          'https://api.mapbox.com/search/searchbox/v1/forward'
+        );
+
+        url.searchParams.set('q', `${stop.name}, ${destination}`);
+        url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
+        url.searchParams.set('session_token', sessionToken);
+        url.searchParams.set('limit', '1');
+        url.searchParams.set('language', 'en');
+
+        const response = await fetch(url);
+
+        if (!response.ok) {
+          console.warn('Mapbox search failed:', stop.name, response.status);
+          continue;
+        }
+
+        const data = await response.json();
+        const feature = data.features?.[0];
+        const coordinates = feature?.geometry?.coordinates;
+
+        if (!coordinates || coordinates.length !== 2) continue;
+
+        const popup = document.createElement('div');
+
+        const title = document.createElement('strong');
+        title.textContent = stop.name;
+
+        const dayLabel = document.createElement('p');
+        dayLabel.textContent = `Day ${stop.day} · ${stop.time || ''}`;
+
+        popup.append(title, dayLabel);
+
+        new mapboxgl.Marker()
+          .setLngLat(coordinates)
+          .setPopup(
+            new mapboxgl.Popup({ offset: 25 }).setDOMContent(popup)
+          )
+          .addTo(map);
+
+        bounds.extend(coordinates);
+        found++;
+
+      } catch (error) {
+        console.warn('Could not locate:', stop.name, error);
+      }
+    }
+
+    if (found > 0) {
+      map.fitBounds(bounds, {
+        padding: 60,
+        maxZoom: 14
+      });
+      message.textContent = `${found} places shown on the map.`;
+    } else {
+      message.textContent =
+        'We could not locate the itinerary stops. Please check the destination and try again.';
+    }
+  });
 }
 
 document.querySelector('#new-trip').addEventListener('click', () => {
@@ -178,35 +298,3 @@ document.querySelector('#new-trip').addEventListener('click', () => {
     behavior: 'smooth'
   });
 });
-function addMapToTrip(plan) {
-  const mapSection = document.createElement('section');
-  mapSection.className = 'day-card trip-map-section';
-
-  const heading = document.createElement('h3');
-  heading.textContent = 'Explore your trip on the map';
-  mapSection.appendChild(heading);
-
-  const map = document.createElement('div');
-  map.id = 'trip-map';
-  map.style.width = '100%';
-  map.style.height = '420px';
-  map.style.borderRadius = '12px';
-  mapSection.appendChild(map);
-
-  resultContent.prepend(mapSection);
-
-  if (!window.mapboxgl) {
-    const script = document.createElement('script');
-    script.src = 'https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js';
-    script.onload = () => {
-      mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
-      const tripMap = new mapboxgl.Map({
-        container: 'trip-map',
-        style: 'mapbox://styles/mapbox/streets-v12',
-        center: [14.4378, 50.0755],
-        zoom: 10
-      });
-    };
-    document.head.appendChild(script);
-  }
-}
