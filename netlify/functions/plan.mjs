@@ -7,7 +7,43 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 });
 
 const UPSTREAM_TIMEOUT_MS = 55_000;
-
+const itinerarySchema = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    introduction: { type: "string" },
+    days: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          day: { type: "integer" },
+          title: { type: "string" },
+          summary: { type: "string" },
+          stops: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                time: { type: "string" },
+                name: { type: "string" },
+                duration: { type: "string" },
+                details: { type: "string" },
+                url: { type: "string" }
+              },
+              required: ["time", "name", "duration", "details", "url"],
+              additionalProperties: false
+            }
+          }
+        },
+        required: ["day", "title", "summary", "stops"],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ["title", "introduction", "days"],
+  additionalProperties: false
+};
 const log = (message, data = {}) => {
   console.info('[TRIPMATE]', message, data);
 };
@@ -327,6 +363,14 @@ Accuracy, real local businesses and sensible routes are more important than prod
         instructions: instructions,
         input: 'Research and plan this trip. User preferences: ' + JSON.stringify(brief),
         max_output_tokens: 6500,
+        text: {
+  format: {
+    type: "json_schema",
+    name: "tripmate_itinerary",
+    strict: true,
+    schema: itinerarySchema
+  }
+},
         store: false
       })
     });
