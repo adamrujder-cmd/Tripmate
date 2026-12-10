@@ -178,4 +178,35 @@ document.querySelector('#new-trip').addEventListener('click', () => {
     behavior: 'smooth'
   });
 });
+function addMapToTrip(plan) {
+  const mapSection = document.createElement('section');
+  mapSection.className = 'day-card trip-map-section';
 
+  const heading = document.createElement('h3');
+  heading.textContent = 'Explore your trip on the map';
+  mapSection.appendChild(heading);
+
+  const map = document.createElement('div');
+  map.id = 'trip-map';
+  map.style.width = '100%';
+  map.style.height = '420px';
+  map.style.borderRadius = '12px';
+  mapSection.appendChild(map);
+
+  resultContent.prepend(mapSection);
+
+  if (!window.mapboxgl) {
+    const script = document.createElement('script');
+    script.src = 'https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js';
+    script.onload = () => {
+      mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
+      const tripMap = new mapboxgl.Map({
+        container: 'trip-map',
+        style: 'mapbox://styles/mapbox/streets-v12',
+        center: [14.4378, 50.0755],
+        zoom: 10
+      });
+    };
+    document.head.appendChild(script);
+  }
+}
