@@ -1,3 +1,4 @@
+const MAPBOX_ACCESS_TOKEN = "pk.eyJ1IjoiYWRhbXJ1amRlciIsImEiOiJjbXhoemdydGIwM3o4MzBzYWIwdTF3bnRrIn0.pTcqJ9SGR99siVFKEvZ8JQ";
 const form = document.querySelector('#trip-form');
 const statusBox = document.querySelector('#status');
 const button = form.querySelector('button[type="submit"]');
