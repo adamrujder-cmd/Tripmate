@@ -9,6 +9,10 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 
 const UPSTREAM_TIMEOUT_MS = 55_000;
 
+const log = (message, data = {}) => {
+  console.info('[TRIPMATE]', message, data);
+};
+
 const parseItinerary = (text) => {
   const cleaned = text
     .replace(/^```(?:json)?\s*/i, '')
@@ -30,6 +34,8 @@ const parseItinerary = (text) => {
 };
 
 export default async (request) => {
+  const functionStartedAt = Date.now();
+
   if (request.method !== 'POST') {
     return json(405, { error: 'Method not allowed.' });
   }
@@ -37,6 +43,8 @@ export default async (request) => {
   const apiKey = process.env.OPENAI_API_KEY;
 
   if (!apiKey) {
+    log('Missing OPENAI_API_KEY');
+
     return json(503, {
       error: 'The AI planner is not configured yet. Add OPENAI_API_KEY in Netlify environment variables.'
     });
@@ -46,7 +54,11 @@ export default async (request) => {
 
   try {
     trip = await request.json();
-  } catch {
+  } catch (error) {
+    log('Could not read request JSON', {
+      message: error.message
+    });
+
     return json(400, {
       error: 'Please check the trip details and try again.'
     });
@@ -261,8 +273,18 @@ FINAL QUALITY RULES:
 
 Accuracy, real local businesses and sensible routes are more important than producing a long itinerary.`;
 
+  let upstream;
+
+  const requestStartedAt = Date.now();
+
+  log('Sending request to OpenAI', {
+    destination,
+    days,
+    model: process.env.OPENAI_MODEL || 'gpt-5.4-mini'
+  });
+
   try {
-    const upstream = await fetch('https://api.openai.com/v1/responses', {
+    upstream = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Authorization': 'Bearer ' + apiKey,
@@ -279,80 +301,122 @@ Accuracy, real local businesses and sensible routes are more important than prod
       })
     });
 
-    let raw;
-
-    try {
-      raw = await upstream.json();
-    } catch {
-      raw = null;
-    }
-
-    if (!upstream.ok) {
-      const message = raw?.error?.message || 'The AI service could not complete the request.';
-
-      console.error(
-        'OpenAI request failed with status ' + upstream.status + ': ' + message
-      );
-
-      return json(upstream.status === 429 ? 429 : 502, {
-        error: message
-      });
-    }
-
-    if (!raw) {
-      return json(502, {
-        error: 'The AI service returned an unreadable response. Please try again.'
-      });
-    }
-
-    const outputText = raw.output_text || (raw.output || [])
-      .flatMap(item => item.content || [])
-      .filter(part => part.type === 'output_text')
-      .map(part => part.text)
-      .join('\n');
-
-    if (!outputText) {
-      console.error(
-        'OpenAI returned no output text (status: ' + (raw.status || 'unknown') + ')'
-      );
-
-      return json(502, {
-        error: 'The AI returned an empty itinerary. Please try again.'
-      });
-    }
-
-    let itinerary;
-
-    try {
-      itinerary = parseItinerary(outputText);
-    } catch {
-      console.error(
-        'Could not parse itinerary JSON (response status: ' + (raw.status || 'unknown') + ')'
-      );
-
-      return json(502, {
-        error: 'The AI response could not be formatted as an itinerary. Please try again.'
-      });
-    }
-
-    return json(200, { itinerary });
+    log('OpenAI HTTP response received', {
+      status: upstream.status,
+      durationMs: Date.now() - requestStartedAt
+    });
 
   } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      console.error('OpenAI request timed out');
+    log('OpenAI fetch failed', {
+      name: error.name,
+      message: error.message,
+      durationMs: Date.now() - requestStartedAt,
+      totalDurationMs: Date.now() - functionStartedAt
+    });
 
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
       return json(504, {
         error: 'The AI planner took too long to respond. Please try again, or plan fewer days.'
       });
     }
 
-    console.error(
-      'Could not reach OpenAI:',
-      error?.message || error
-    );
-
     return json(502, {
       error: 'Could not reach the AI service. Please try again in a moment.'
     });
   }
+
+  let raw;
+
+  try {
+    raw = await upstream.json();
+  } catch (error) {
+    log('Could not parse OpenAI HTTP response as JSON', {
+      message: error.message,
+      status: upstream.status,
+      durationMs: Date.now() - requestStartedAt
+    });
+
+    return json(502, {
+      error: 'The AI service returned an unreadable response. Please try again.'
+    });
+  }
+
+  log('OpenAI response body received', {
+    httpStatus: upstream.status,
+    responseStatus: raw?.status || 'unknown',
+    responseId: raw?.id || null,
+    hasOutputText: Boolean(raw?.output_text),
+    outputTextLength: raw?.output_text?.length || 0,
+    durationMs: Date.now() - requestStartedAt
+  });
+
+  if (!upstream.ok) {
+    const message = raw?.error?.message || 'The AI service could not complete the request.';
+
+    log('OpenAI returned an error', {
+      status: upstream.status,
+      errorType: raw?.error?.type || null,
+      errorCode: raw?.error?.code || null,
+      message,
+      durationMs: Date.now() - requestStartedAt
+    });
+
+    return json(upstream.status === 429 ? 429 : 502, {
+      error: message
+    });
+  }
+
+  if (!raw) {
+    log('OpenAI returned an empty response body');
+
+    return json(502, {
+      error: 'The AI service returned an unreadable response. Please try again.'
+    });
+  }
+
+  const outputText = raw.output_text || (raw.output || [])
+    .flatMap(item => item.content || [])
+    .filter(part => part.type === 'output_text')
+    .map(part => part.text)
+    .join('\n');
+
+  if (!outputText) {
+    log('OpenAI returned no output text', {
+      responseStatus: raw.status || 'unknown',
+      responseId: raw.id || null,
+      durationMs: Date.now() - requestStartedAt,
+      totalDurationMs: Date.now() - functionStartedAt
+    });
+
+    return json(502, {
+      error: 'The AI returned an empty itinerary. Please try again.'
+    });
+  }
+
+  let itinerary;
+
+  try {
+    itinerary = parseItinerary(outputText);
+  } catch (error) {
+    log('Itinerary JSON parsing failed', {
+      message: error.message,
+      responseId: raw.id || null,
+      outputTextLength: outputText.length,
+      durationMs: Date.now() - requestStartedAt,
+      totalDurationMs: Date.now() - functionStartedAt
+    });
+
+    return json(502, {
+      error: 'The AI response could not be formatted as an itinerary. Please try again.'
+    });
+  }
+
+  log('Itinerary successfully created', {
+    responseId: raw.id || null,
+    daysReturned: Array.isArray(itinerary.days) ? itinerary.days.length : null,
+    durationMs: Date.now() - requestStartedAt,
+    totalDurationMs: Date.now() - functionStartedAt
+  });
+
+  return json(200, { itinerary });
 };
