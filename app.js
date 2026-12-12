@@ -12,6 +12,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function readJson(response) {
   const text = await response.text();
+
   try {
     return JSON.parse(text);
   } catch {
@@ -60,6 +61,7 @@ async function waitForTrip(jobId) {
       if (!payload.itinerary) {
         throw new Error('The trip was completed, but no itinerary was returned.');
       }
+
       return payload.itinerary;
     }
 
@@ -101,6 +103,7 @@ form.addEventListener('submit', async event => {
 
   } catch (error) {
     console.error('[TRIPMATE] Trip creation failed:', error);
+
     statusBox.textContent = error.message.includes('Failed to fetch')
       ? 'Could not connect to TRIPMATE. Please check your connection and try again.'
       : error.message;
@@ -121,6 +124,7 @@ function renderItinerary(plan, destination) {
 
     const p = document.createElement('p');
     p.textContent = plan.introduction;
+
     intro.append(p);
     resultContent.append(intro);
   }
@@ -149,18 +153,25 @@ function renderItinerary(plan, destination) {
 
       if (stop.time || stop.duration || stop.details) {
         const small = document.createElement('small');
-        small.textContent = [stop.time, stop.duration, stop.details]
-          .filter(Boolean).join(' · ');
+
+        small.textContent = [
+          stop.time,
+          stop.duration,
+          stop.details
+        ].filter(Boolean).join(' · ');
+
         item.append(small);
       }
 
       if (stop.url && /^https:\/\//i.test(stop.url)) {
         const a = document.createElement('a');
+
         a.href = stop.url;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.textContent = 'Open reference ↗';
         a.className = 'reference-link';
+
         item.append(a);
       }
 
@@ -172,8 +183,10 @@ function renderItinerary(plan, destination) {
 
   if (!plan.days || !plan.days.length) {
     const p = document.createElement('p');
+
     p.textContent =
       'The response did not contain a day-by-day plan. Please try again.';
+
     resultContent.append(p);
   }
 
@@ -200,8 +213,9 @@ async function searchMapbox(query, extraParams = {}) {
 
   if (!response.ok) {
     const errorText = await response.text();
+
     throw new Error(
-      `Mapbox HTTP ${response.status}: ${errorText.slice(0, 180)}`
+      `Mapbox search HTTP ${response.status}: ${errorText.slice(0, 180)}`
     );
   }
 
@@ -334,6 +348,70 @@ async function findBestStop(stop, destinationInfo) {
   return candidates[0];
 }
 
+async function getWalkingRoute(coordinates) {
+  if (coordinates.length < 2) {
+    return null;
+  }
+
+  if (coordinates.length > 25) {
+    throw new Error('A walking route can contain at most 25 stops.');
+  }
+
+  const coordinateString = coordinates
+    .map(point => `${point[0]},${point[1]}`)
+    .join(';');
+
+  const url = new URL(
+    `https://api.mapbox.com/directions/v5/mapbox/walking/${coordinateString}`
+  );
+
+  url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
+  url.searchParams.set('geometries', 'geojson');
+  url.searchParams.set('overview', 'full');
+  url.searchParams.set('steps', 'false');
+
+  const response = await fetch(url);
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `Walking directions HTTP ${response.status}`
+    );
+  }
+
+  if (data.code !== 'Ok' || !data.routes?.length) {
+    throw new Error(
+      data.message || data.code || 'No walking route was found.'
+    );
+  }
+
+  return data.routes[0];
+}
+
+function formatDistance(meters) {
+  if (meters >= 1000) {
+    return `${(meters / 1000).toFixed(1)} km`;
+  }
+
+  return `${Math.round(meters)} m`;
+}
+
+function formatDuration(seconds) {
+  const minutes = Math.round(seconds / 60);
+
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
+
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+
+  return remainingMinutes
+    ? `${hours} h ${remainingMinutes} min`
+    : `${hours} h`;
+}
+
 async function addMapToTrip(plan, destination) {
   const section = document.createElement('section');
   section.className = 'day-card trip-map-section';
@@ -360,10 +438,18 @@ async function addMapToTrip(plan, destination) {
   legend.style.marginTop = '14px';
   section.append(legend);
 
+  const routeSummary = document.createElement('div');
+  routeSummary.style.display = 'flex';
+  routeSummary.style.flexWrap = 'wrap';
+  routeSummary.style.gap = '12px';
+  routeSummary.style.marginTop = '12px';
+  section.append(routeSummary);
+
   resultContent.prepend(section);
 
   if (!window.mapboxgl) {
-    message.textContent = 'Mapbox could not be loaded. Please try again later.';
+    message.textContent =
+      'Mapbox could not be loaded. Please try again later.';
     return;
   }
 
@@ -393,13 +479,20 @@ async function addMapToTrip(plan, destination) {
       message.textContent = 'Locating destination…';
 
       const destinationInfo = await getDestinationInfo(destination);
+
       map.setCenter(destinationInfo.center);
       map.setZoom(11);
 
       const bounds = new mapboxgl.LngLatBounds();
-      let totalFound = 0;
 
-      for (let dayIndex = 0; dayIndex < (plan.days || []).length; dayIndex++) {
+      let totalFound = 0;
+      let totalRoutes = 0;
+
+      for (
+        let dayIndex = 0;
+        dayIndex < (plan.days || []).length;
+        dayIndex++
+      ) {
         const day = plan.days[dayIndex];
         const color = dayColors[dayIndex % dayColors.length];
 
@@ -421,13 +514,17 @@ async function addMapToTrip(plan, destination) {
         legend.append(legendItem);
 
         const locatedStops = [];
-        message.textContent = `Mapping day ${day.day}…`;
+
+        message.textContent = `Finding places for day ${day.day}…`;
 
         for (const stop of (day.stops || [])) {
           if (!stop.name) continue;
 
           try {
-            const candidate = await findBestStop(stop, destinationInfo);
+            const candidate = await findBestStop(
+              stop,
+              destinationInfo
+            );
 
             if (!candidate) {
               console.warn('No map location found:', stop.name);
@@ -444,40 +541,6 @@ async function addMapToTrip(plan, destination) {
           }
         }
 
-        if (locatedStops.length >= 2) {
-          const sourceId = `day-route-${dayIndex}`;
-          const layerId = `day-route-line-${dayIndex}`;
-
-          map.addSource(sourceId, {
-            type: 'geojson',
-            data: {
-              type: 'Feature',
-              properties: {
-                day: day.day
-              },
-              geometry: {
-                type: 'LineString',
-                coordinates: locatedStops.map(item => item.coordinates)
-              }
-            }
-          });
-
-          map.addLayer({
-            id: layerId,
-            type: 'line',
-            source: sourceId,
-            layout: {
-              'line-join': 'round',
-              'line-cap': 'round'
-            },
-            paint: {
-              'line-color': color,
-              'line-width': 4,
-              'line-opacity': 0.8
-            }
-          });
-        }
-
         locatedStops.forEach((item, stopIndex) => {
           const popupContent = document.createElement('div');
 
@@ -491,18 +554,104 @@ async function addMapToTrip(plan, destination) {
           timeText.textContent =
             item.stop.time || `Stop ${stopIndex + 1}`;
 
-          popupContent.append(title, dayText, timeText);
+          const orderText = document.createElement('p');
+          orderText.textContent = `Stop ${stopIndex + 1} of ${locatedStops.length}`;
+
+          popupContent.append(
+            title,
+            dayText,
+            timeText,
+            orderText
+          );
 
           new mapboxgl.Marker({ color })
             .setLngLat(item.coordinates)
             .setPopup(
-              new mapboxgl.Popup({ offset: 25 }).setDOMContent(popupContent)
+              new mapboxgl.Popup({ offset: 25 })
+                .setDOMContent(popupContent)
             )
             .addTo(map);
 
           bounds.extend(item.coordinates);
           totalFound++;
         });
+
+        if (locatedStops.length >= 2) {
+          message.textContent =
+            `Calculating real walking route for day ${day.day}…`;
+
+          try {
+            const route = await getWalkingRoute(
+              locatedStops.map(item => item.coordinates)
+            );
+
+            const sourceId = `walking-route-${dayIndex}`;
+            const layerId = `walking-route-line-${dayIndex}`;
+
+            map.addSource(sourceId, {
+              type: 'geojson',
+              data: {
+                type: 'Feature',
+                properties: {
+                  day: day.day
+                },
+                geometry: route.geometry
+              }
+            });
+
+            map.addLayer({
+              id: layerId,
+              type: 'line',
+              source: sourceId,
+              layout: {
+                'line-join': 'round',
+                'line-cap': 'round'
+              },
+              paint: {
+                'line-color': color,
+                'line-width': 5,
+                'line-opacity': 0.9
+              }
+            });
+
+            const summary = document.createElement('span');
+            summary.textContent =
+              `Day ${day.day}: ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`;
+
+            summary.style.fontSize = '13px';
+            summary.style.padding = '7px 10px';
+            summary.style.borderRadius = '8px';
+            summary.style.background = '#f1f3f7';
+
+            routeSummary.append(summary);
+            totalRoutes++;
+
+          } catch (error) {
+            console.warn(
+              `Walking route failed for day ${day.day}:`,
+              error
+            );
+
+            const warning = document.createElement('span');
+            warning.textContent =
+              `Day ${day.day}: walking route unavailable`;
+
+            warning.style.fontSize = '13px';
+            warning.style.color = '#a15c00';
+
+            routeSummary.append(warning);
+          }
+        } else {
+          const note = document.createElement('span');
+
+          note.textContent =
+            `Day ${day.day}: not enough located stops for a route`;
+
+          note.style.fontSize = '13px';
+          note.style.color = '#777';
+
+          routeSummary.append(note);
+        }
       }
 
       if (totalFound > 0) {
@@ -512,7 +661,8 @@ async function addMapToTrip(plan, destination) {
         });
 
         message.textContent =
-          `${totalFound} places shown on the map.`;
+          `${totalFound} places shown on the map. ${totalRoutes} walking routes calculated.`;
+
       } else {
         message.textContent =
           'No suitable places were found in this destination.';
@@ -527,6 +677,7 @@ async function addMapToTrip(plan, destination) {
 
 document.querySelector('#new-trip').addEventListener('click', () => {
   results.hidden = true;
+
   document.querySelector('#planner').scrollIntoView({
     behavior: 'smooth'
   });
