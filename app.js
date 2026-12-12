@@ -226,8 +226,8 @@ async function addMapToTrip(plan, destination) {
     ).filter(stop => stop.name).slice(0, 12);
 
     const bounds = new mapboxgl.LngLatBounds();
-    const sessionToken = crypto.randomUUID();
     let found = 0;
+    const searchErrors = [];
 
     for (const stop of stops) {
       try {
@@ -235,16 +235,25 @@ async function addMapToTrip(plan, destination) {
           'https://api.mapbox.com/search/searchbox/v1/forward'
         );
 
-        url.searchParams.set('q', `${stop.name}, ${destination}`);
+        url.searchParams.set('q', stop.name);
+        url.searchParams.set('near', destination);
         url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
-        url.searchParams.set('session_token', sessionToken);
         url.searchParams.set('limit', '1');
         url.searchParams.set('language', 'en');
 
         const response = await fetch(url);
 
         if (!response.ok) {
-          console.warn('Mapbox search failed:', stop.name, response.status);
+          const errorBody = await response.text();
+          console.warn(
+            'Mapbox search failed:',
+            stop.name,
+            response.status,
+            errorBody
+          );
+          searchErrors.push(
+            String(response.status) + ': ' + errorBody.slice(0, 180)
+          );
           continue;
         }
 
@@ -252,7 +261,10 @@ async function addMapToTrip(plan, destination) {
         const feature = data.features?.[0];
         const coordinates = feature?.geometry?.coordinates;
 
-        if (!coordinates || coordinates.length !== 2) continue;
+        if (!coordinates || coordinates.length !== 2) {
+          searchErrors.push('No coordinates returned for: ' + stop.name);
+          continue;
+        }
 
         const popup = document.createElement('div');
 
@@ -276,6 +288,7 @@ async function addMapToTrip(plan, destination) {
 
       } catch (error) {
         console.warn('Could not locate:', stop.name, error);
+        searchErrors.push(error.message || 'Unknown search error');
       }
     }
 
@@ -286,8 +299,10 @@ async function addMapToTrip(plan, destination) {
       });
       message.textContent = `${found} places shown on the map.`;
     } else {
-      message.textContent =
-        'We could not locate the itinerary stops. Please check the destination and try again.';
+      const firstError = searchErrors[0];
+      message.textContent = firstError
+        ? 'Map search error — ' + firstError
+        : 'No matching places were returned. Please check the destination and try again.';
     }
   });
 }
