@@ -1,3 +1,4 @@
+
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
   headers: {
@@ -7,6 +8,7 @@ const json = (status, body) => new Response(JSON.stringify(body), {
 });
 
 const UPSTREAM_TIMEOUT_MS = 55_000;
+
 const itinerarySchema = {
   type: "object",
   properties: {
@@ -27,11 +29,19 @@ const itinerarySchema = {
               properties: {
                 time: { type: "string" },
                 name: { type: "string" },
+                location: { type: "string" },
                 duration: { type: "string" },
                 details: { type: "string" },
                 url: { type: "string" }
               },
-              required: ["time", "name", "duration", "details", "url"],
+              required: [
+                "time",
+                "name",
+                "location",
+                "duration",
+                "details",
+                "url"
+              ],
               additionalProperties: false
             }
           }
@@ -44,6 +54,7 @@ const itinerarySchema = {
   required: ["title", "introduction", "days"],
   additionalProperties: false
 };
+
 const log = (message, data = {}) => {
   console.info('[TRIPMATE]', message, data);
 };
@@ -243,11 +254,23 @@ Do not call a place a hidden gem unless there is a reasonable basis for describi
 
 Avoid repeating the same attraction or restaurant on multiple days.
 
-PLACE VERIFICATION:
+PLACE VERIFICATION - CRITICAL FOR THE MAP:
+
+Every stop must have a separate location field.
+
+The location field is used by the TRIPMATE map to find the correct real-world place. It is not optional.
 
 For every stop:
-- Use the real and correct place name.
-- Include a verified address or a sufficiently precise location.
+- Use the real and correct official place or business name.
+- Put the verified street address or precise named area in the separate location field.
+- Include the city or neighborhood in the location field where possible.
+- The location must be specific enough to distinguish this place from similarly named places.
+- Do not put only a broad city name such as "Prague" or "Funchal" in the location field.
+- Do not use vague descriptions such as "central restaurant", "local cafe", "riverfront area" or "dinner near the hotel" as a substitute for a real place.
+- Do not invent an address or claim that an address has been verified when it has not.
+- If an exact street address cannot be verified, provide the most precise verified named area or landmark and explain the uncertainty in details.
+- If the place itself cannot be identified reliably, do not recommend it as a specific stop.
+- Use the actual business name for restaurants and cafes, not a generic description.
 - Explain why the place is worth visiting.
 - Include a direct official or reliable HTTPS URL when available.
 - Include a realistic duration, clearly marked as an estimate when necessary.
@@ -313,8 +336,9 @@ Use exactly this structure:
         {
           "time": "Morning",
           "name": "Exact real business or place name",
+          "location": "Verified street address or precise named area, including city or neighborhood.",
           "duration": "Approximate duration, labelled as estimated if necessary",
-          "details": "Type: Restaurant, cafe, attraction, trail or other. Location: verified address or area. Why go: ... Transport: ... Price: ... Verification: ...",
+          "details": "Type: Restaurant, cafe, attraction, trail or other. Why go: ... Transport: ... Price: ... Verification: ...",
           "url": "Direct verified HTTPS URL or empty string"
         }
       ]
@@ -331,6 +355,8 @@ FINAL QUALITY RULES:
 - Every day must have a clear geographical focus.
 - Restaurants must be geographically sensible for the day's route.
 - Consider the accommodation as the start and end point when the user provides it.
+- Every stop must have a separate, useful location field for map lookup.
+- Never use vague placeholder locations for map-enabled stops.
 - Do not repeat places unnecessarily.
 - Do not invent information to complete the itinerary.
 - Clearly communicate uncertainty.
@@ -364,13 +390,13 @@ Accuracy, real local businesses and sensible routes are more important than prod
         input: 'Research and plan this trip. User preferences: ' + JSON.stringify(brief),
         max_output_tokens: 6500,
         text: {
-  format: {
-    type: "json_schema",
-    name: "tripmate_itinerary",
-    strict: true,
-    schema: itinerarySchema
-  }
-},
+          format: {
+            type: "json_schema",
+            name: "tripmate_itinerary",
+            strict: true,
+            schema: itinerarySchema
+          }
+        },
         store: false
       })
     });
@@ -495,4 +521,3 @@ Accuracy, real local businesses and sensible routes are more important than prod
 
   return json(200, { itinerary });
 };
-
