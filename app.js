@@ -353,6 +353,13 @@ async function addMapToTrip(plan, destination) {
   message.textContent = 'Finding your places on the map…';
   section.append(message);
 
+  const legend = document.createElement('div');
+  legend.style.display = 'flex';
+  legend.style.flexWrap = 'wrap';
+  legend.style.gap = '16px';
+  legend.style.marginTop = '14px';
+  section.append(legend);
+
   resultContent.prepend(section);
 
   if (!window.mapboxgl) {
@@ -361,6 +368,16 @@ async function addMapToTrip(plan, destination) {
   }
 
   mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
+
+  const dayColors = [
+    '#2878E5',
+    '#F28C28',
+    '#20A477',
+    '#9256D8',
+    '#D94F70',
+    '#13A6B8',
+    '#B58B22'
+  ];
 
   const map = new mapboxgl.Map({
     container: 'trip-map',
@@ -376,73 +393,128 @@ async function addMapToTrip(plan, destination) {
       message.textContent = 'Locating destination…';
 
       const destinationInfo = await getDestinationInfo(destination);
-
       map.setCenter(destinationInfo.center);
       map.setZoom(11);
 
-      const stops = (plan.days || []).flatMap(day =>
-        (day.stops || []).map(stop => ({
-          ...stop,
-          day: day.day
-        }))
-      ).filter(stop => stop.name).slice(0, 12);
-
       const bounds = new mapboxgl.LngLatBounds();
-      let found = 0;
-      const errors = [];
+      let totalFound = 0;
 
-      message.textContent = 'Checking locations and distances…';
+      for (let dayIndex = 0; dayIndex < (plan.days || []).length; dayIndex++) {
+        const day = plan.days[dayIndex];
+        const color = dayColors[dayIndex % dayColors.length];
 
-      for (const stop of stops) {
-        try {
-          const candidate = await findBestStop(stop, destinationInfo);
+        const legendItem = document.createElement('span');
+        legendItem.style.display = 'inline-flex';
+        legendItem.style.alignItems = 'center';
+        legendItem.style.gap = '6px';
 
-          if (!candidate) {
-            errors.push(stop.name + ': no suitable nearby result');
-            continue;
+        const dot = document.createElement('span');
+        dot.style.width = '11px';
+        dot.style.height = '11px';
+        dot.style.borderRadius = '50%';
+        dot.style.backgroundColor = color;
+
+        const label = document.createElement('span');
+        label.textContent = `Day ${day.day}`;
+
+        legendItem.append(dot, label);
+        legend.append(legendItem);
+
+        const locatedStops = [];
+        message.textContent = `Mapping day ${day.day}…`;
+
+        for (const stop of (day.stops || [])) {
+          if (!stop.name) continue;
+
+          try {
+            const candidate = await findBestStop(stop, destinationInfo);
+
+            if (!candidate) {
+              console.warn('No map location found:', stop.name);
+              continue;
+            }
+
+            locatedStops.push({
+              stop,
+              coordinates: candidate.coordinates
+            });
+
+          } catch (error) {
+            console.warn('Could not locate:', stop.name, error);
           }
+        }
 
-          const popup = document.createElement('div');
+        if (locatedStops.length >= 2) {
+          const sourceId = `day-route-${dayIndex}`;
+          const layerId = `day-route-line-${dayIndex}`;
+
+          map.addSource(sourceId, {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              properties: {
+                day: day.day
+              },
+              geometry: {
+                type: 'LineString',
+                coordinates: locatedStops.map(item => item.coordinates)
+              }
+            }
+          });
+
+          map.addLayer({
+            id: layerId,
+            type: 'line',
+            source: sourceId,
+            layout: {
+              'line-join': 'round',
+              'line-cap': 'round'
+            },
+            paint: {
+              'line-color': color,
+              'line-width': 4,
+              'line-opacity': 0.8
+            }
+          });
+        }
+
+        locatedStops.forEach((item, stopIndex) => {
+          const popupContent = document.createElement('div');
 
           const title = document.createElement('strong');
-          title.textContent = stop.name;
+          title.textContent = item.stop.name;
 
-          const dayLabel = document.createElement('p');
-          dayLabel.textContent =
-            `Day ${stop.day} · ${stop.time || ''}`;
+          const dayText = document.createElement('p');
+          dayText.textContent = `Day ${day.day}`;
 
-          const distanceLabel = document.createElement('small');
-          distanceLabel.textContent =
-            `${candidate.distance.toFixed(1)} km from destination center`;
+          const timeText = document.createElement('p');
+          timeText.textContent =
+            item.stop.time || `Stop ${stopIndex + 1}`;
 
-          popup.append(title, dayLabel, distanceLabel);
+          popupContent.append(title, dayText, timeText);
 
-          new mapboxgl.Marker()
-            .setLngLat(candidate.coordinates)
+          new mapboxgl.Marker({ color })
+            .setLngLat(item.coordinates)
             .setPopup(
-              new mapboxgl.Popup({ offset: 25 }).setDOMContent(popup)
+              new mapboxgl.Popup({ offset: 25 }).setDOMContent(popupContent)
             )
             .addTo(map);
 
-          bounds.extend(candidate.coordinates);
-          found++;
-
-        } catch (error) {
-          console.warn('Could not locate:', stop.name, error);
-          errors.push(stop.name + ': ' + error.message);
-        }
+          bounds.extend(item.coordinates);
+          totalFound++;
+        });
       }
 
-      if (found > 0) {
+      if (totalFound > 0) {
         map.fitBounds(bounds, {
-          padding: 60,
+          padding: 65,
           maxZoom: 14
         });
 
         message.textContent =
-          `${found} places shown on the map.`;
+          `${totalFound} places shown on the map.`;
       } else {
-        message.textContent = errors[0] ||
+        message.textContent =
           'No suitable places were found in this destination.';
       }
 
