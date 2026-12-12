@@ -151,6 +151,12 @@ function renderItinerary(plan, destination) {
       name.textContent = stop.name || 'Suggested stop';
       item.append(name);
 
+      if (stop.location) {
+        const location = document.createElement('small');
+        location.textContent = stop.location;
+        item.append(location);
+      }
+
       if (stop.time || stop.duration || stop.details) {
         const small = document.createElement('small');
 
@@ -200,7 +206,7 @@ async function searchMapbox(query, extraParams = {}) {
 
   url.searchParams.set('q', query);
   url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
-  url.searchParams.set('limit', '5');
+  url.searchParams.set('limit', '10');
   url.searchParams.set('language', 'en');
 
   Object.entries(extraParams).forEach(([key, value]) => {
@@ -290,14 +296,41 @@ async function getDestinationInfo(destination) {
   };
 }
 
-async function findBestStop(stop, destinationInfo) {
-  const data = await searchMapbox(stop.name, {
+function normalizePlaceName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function findBestStop(stop, destinationInfo, destination) {
+  const stopName = String(stop.name || '').trim();
+  const stopLocation = String(stop.location || '').trim();
+
+  if (!stopName || !stopLocation) {
+    console.warn(
+      '[TRIPMATE MAP] Skipping stop without a specific location:',
+      stopName
+    );
+    return null;
+  }
+
+  const query = `${stopName}, ${stopLocation}, ${destination}`;
+
+  const data = await searchMapbox(query, {
     bbox: destinationInfo.bbox,
     proximity: destinationInfo.center.join(','),
-    types: 'poi,address,place,locality'
+    types: 'poi,address'
   });
 
   const features = data.features || [];
+  const requestedName = normalizePlaceName(stopName);
+  const requestedWords = requestedName
+    .split(' ')
+    .filter(word => word.length > 2);
 
   const candidates = features
     .map(feature => {
@@ -307,39 +340,73 @@ async function findBestStop(stop, destinationInfo) {
         return null;
       }
 
+      const properties = feature.properties || {};
+
+      const candidateName = normalizePlaceName(
+        properties.name || properties.name_preferred || ''
+      );
+
+      const fullAddress = normalizePlaceName(
+        properties.full_address ||
+        properties.place_formatted ||
+        ''
+      );
+
       const distance = distanceInKm(
         destinationInfo.center,
         coordinates
       );
 
+      const matchingWords = requestedWords.filter(word =>
+        candidateName.includes(word)
+      ).length;
+
+      const nameScore = requestedWords.length
+        ? matchingWords / requestedWords.length
+        : 0;
+
+      const normalizedLocation = normalizePlaceName(stopLocation);
+
+      const locationScore =
+        fullAddress.includes(normalizedLocation) ||
+        normalizedLocation.includes(fullAddress)
+          ? 1
+          : 0;
+
       return {
         feature,
         coordinates,
         distance,
-        name: (
-          feature.properties?.name ||
-          feature.properties?.name_preferred ||
-          ''
-        ).toLowerCase()
+        candidateName,
+        fullAddress,
+        nameScore,
+        locationScore
       };
     })
     .filter(Boolean)
     .filter(candidate =>
       candidate.distance <= destinationInfo.maxDistanceKm
+    )
+    .filter(candidate =>
+      candidate.nameScore >= 0.5
     );
 
   if (!candidates.length) {
+    console.warn(
+      '[TRIPMATE MAP] No sufficiently matching result:',
+      stopName,
+      stopLocation
+    );
     return null;
   }
 
-  const requestedName = stop.name.toLowerCase().trim();
-
   candidates.sort((a, b) => {
-    const aExact = a.name === requestedName ? 1 : 0;
-    const bExact = b.name === requestedName ? 1 : 0;
+    if (a.nameScore !== b.nameScore) {
+      return b.nameScore - a.nameScore;
+    }
 
-    if (aExact !== bExact) {
-      return bExact - aExact;
+    if (a.locationScore !== b.locationScore) {
+      return b.locationScore - a.locationScore;
     }
 
     return a.distance - b.distance;
@@ -371,7 +438,6 @@ async function getWalkingRoute(coordinates) {
   url.searchParams.set('steps', 'false');
 
   const response = await fetch(url);
-
   const data = await response.json();
 
   if (!response.ok) {
@@ -487,6 +553,7 @@ async function addMapToTrip(plan, destination) {
 
       let totalFound = 0;
       let totalRoutes = 0;
+      let totalSkipped = 0;
 
       for (
         let dayIndex = 0;
@@ -523,21 +590,28 @@ async function addMapToTrip(plan, destination) {
           try {
             const candidate = await findBestStop(
               stop,
-              destinationInfo
+              destinationInfo,
+              destination
             );
 
             if (!candidate) {
-              console.warn('No map location found:', stop.name);
+              totalSkipped++;
               continue;
             }
 
             locatedStops.push({
               stop,
-              coordinates: candidate.coordinates
+              coordinates: candidate.coordinates,
+              displayAddress: candidate.fullAddress
             });
 
           } catch (error) {
-            console.warn('Could not locate:', stop.name, error);
+            totalSkipped++;
+            console.warn(
+              '[TRIPMATE MAP] Could not locate:',
+              stop.name,
+              error
+            );
           }
         }
 
@@ -547,6 +621,10 @@ async function addMapToTrip(plan, destination) {
           const title = document.createElement('strong');
           title.textContent = item.stop.name;
 
+          const locationText = document.createElement('p');
+          locationText.textContent =
+            item.stop.location || item.displayAddress || '';
+
           const dayText = document.createElement('p');
           dayText.textContent = `Day ${day.day}`;
 
@@ -555,10 +633,12 @@ async function addMapToTrip(plan, destination) {
             item.stop.time || `Stop ${stopIndex + 1}`;
 
           const orderText = document.createElement('p');
-          orderText.textContent = `Stop ${stopIndex + 1} of ${locatedStops.length}`;
+          orderText.textContent =
+            `Stop ${stopIndex + 1} of ${locatedStops.length}`;
 
           popupContent.append(
             title,
+            locationText,
             dayText,
             timeText,
             orderText
@@ -615,6 +695,7 @@ async function addMapToTrip(plan, destination) {
             });
 
             const summary = document.createElement('span');
+
             summary.textContent =
               `Day ${day.day}: ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`;
 
@@ -633,6 +714,7 @@ async function addMapToTrip(plan, destination) {
             );
 
             const warning = document.createElement('span');
+
             warning.textContent =
               `Day ${day.day}: walking route unavailable`;
 
@@ -641,11 +723,12 @@ async function addMapToTrip(plan, destination) {
 
             routeSummary.append(warning);
           }
+
         } else {
           const note = document.createElement('span');
 
           note.textContent =
-            `Day ${day.day}: not enough located stops for a route`;
+            `Day ${day.day}: not enough verified stops for a route`;
 
           note.style.fontSize = '13px';
           note.style.color = '#777';
@@ -661,11 +744,11 @@ async function addMapToTrip(plan, destination) {
         });
 
         message.textContent =
-          `${totalFound} places shown on the map. ${totalRoutes} walking routes calculated.`;
+          `${totalFound} verified-looking places shown. ${totalRoutes} walking routes calculated. ${totalSkipped} stops could not be matched confidently.`;
 
       } else {
         message.textContent =
-          'No suitable places were found in this destination.';
+          'No suitable places could be matched to the destination.';
       }
 
     } catch (error) {
