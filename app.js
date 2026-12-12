@@ -180,6 +180,69 @@ function renderItinerary(plan, destination) {
   addMapToTrip(plan, destination);
 }
 
+async function searchMapbox(query, extraParams = {}) {
+  const url = new URL(
+    'https://api.mapbox.com/search/searchbox/v1/forward'
+  );
+
+  url.searchParams.set('q', query);
+  url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
+  url.searchParams.set('limit', '1');
+  url.searchParams.set('language', 'en');
+
+  Object.entries(extraParams).forEach(([key, value]) => {
+    if (value) url.searchParams.set(key, value);
+  });
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(
+      `Mapbox HTTP ${response.status}: ${errorText.slice(0, 180)}`
+    );
+  }
+
+  return response.json();
+}
+
+async function getDestinationBounds(destination) {
+  const data = await searchMapbox(destination, {
+    types: 'place,locality,region,district'
+  });
+
+  const feature = data.features?.[0];
+
+  if (!feature) {
+    throw new Error('Destination could not be found: ' + destination);
+  }
+
+  const coordinates = feature.geometry?.coordinates;
+
+  if (!coordinates || coordinates.length !== 2) {
+    throw new Error('Destination coordinates are missing.');
+  }
+
+  let bbox = feature.properties?.bbox || feature.bbox;
+
+  if (!bbox || bbox.length !== 4) {
+    const longitude = coordinates[0];
+    const latitude = coordinates[1];
+
+    bbox = [
+      longitude - 0.25,
+      latitude - 0.20,
+      longitude + 0.25,
+      latitude + 0.20
+    ];
+  }
+
+  return {
+    bbox: bbox.join(','),
+    center: coordinates
+  };
+}
+
 async function addMapToTrip(plan, destination) {
   const section = document.createElement('section');
   section.className = 'day-card trip-map-section';
@@ -218,91 +281,85 @@ async function addMapToTrip(plan, destination) {
   map.addControl(new mapboxgl.NavigationControl());
 
   map.on('load', async () => {
-    const stops = (plan.days || []).flatMap(day =>
-      (day.stops || []).map(stop => ({
-        ...stop,
-        day: day.day
-      }))
-    ).filter(stop => stop.name).slice(0, 12);
+    try {
+      message.textContent = 'Locating destination…';
 
-    const bounds = new mapboxgl.LngLatBounds();
-    let found = 0;
-    const searchErrors = [];
+      const destinationData = await getDestinationBounds(destination);
+      const destinationBounds = destinationData.bbox;
 
-    for (const stop of stops) {
-      try {
-        const url = new URL(
-          'https://api.mapbox.com/search/searchbox/v1/forward'
-        );
+      map.setCenter(destinationData.center);
+      map.setZoom(11);
 
-        url.searchParams.set('q', stop.name);
-        url.searchParams.set('near', destination);
-        url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
-        url.searchParams.set('limit', '1');
-        url.searchParams.set('language', 'en');
+      const stops = (plan.days || []).flatMap(day =>
+        (day.stops || []).map(stop => ({
+          ...stop,
+          day: day.day
+        }))
+      ).filter(stop => stop.name).slice(0, 12);
 
-        const response = await fetch(url);
+      const bounds = new mapboxgl.LngLatBounds();
+      let found = 0;
+      const searchErrors = [];
 
-        if (!response.ok) {
-          const errorBody = await response.text();
-          console.warn(
-            'Mapbox search failed:',
-            stop.name,
-            response.status,
-            errorBody
-          );
-          searchErrors.push(
-            String(response.status) + ': ' + errorBody.slice(0, 180)
-          );
-          continue;
+      message.textContent = 'Finding itinerary stops inside your destination…';
+
+      for (const stop of stops) {
+        try {
+          const data = await searchMapbox(stop.name, {
+            bbox: destinationBounds,
+            types: 'poi,address,place,locality'
+          });
+
+          const feature = data.features?.[0];
+          const coordinates = feature?.geometry?.coordinates;
+
+          if (!coordinates || coordinates.length !== 2) {
+            searchErrors.push('No local match for: ' + stop.name);
+            continue;
+          }
+
+          const popup = document.createElement('div');
+
+          const title = document.createElement('strong');
+          title.textContent = stop.name;
+
+          const dayLabel = document.createElement('p');
+          dayLabel.textContent = `Day ${stop.day} · ${stop.time || ''}`;
+
+          popup.append(title, dayLabel);
+
+          new mapboxgl.Marker()
+            .setLngLat(coordinates)
+            .setPopup(
+              new mapboxgl.Popup({ offset: 25 }).setDOMContent(popup)
+            )
+            .addTo(map);
+
+          bounds.extend(coordinates);
+          found++;
+
+        } catch (error) {
+          console.warn('Could not locate:', stop.name, error);
+          searchErrors.push(error.message || 'Unknown search error');
         }
-
-        const data = await response.json();
-        const feature = data.features?.[0];
-        const coordinates = feature?.geometry?.coordinates;
-
-        if (!coordinates || coordinates.length !== 2) {
-          searchErrors.push('No coordinates returned for: ' + stop.name);
-          continue;
-        }
-
-        const popup = document.createElement('div');
-
-        const title = document.createElement('strong');
-        title.textContent = stop.name;
-
-        const dayLabel = document.createElement('p');
-        dayLabel.textContent = `Day ${stop.day} · ${stop.time || ''}`;
-
-        popup.append(title, dayLabel);
-
-        new mapboxgl.Marker()
-          .setLngLat(coordinates)
-          .setPopup(
-            new mapboxgl.Popup({ offset: 25 }).setDOMContent(popup)
-          )
-          .addTo(map);
-
-        bounds.extend(coordinates);
-        found++;
-
-      } catch (error) {
-        console.warn('Could not locate:', stop.name, error);
-        searchErrors.push(error.message || 'Unknown search error');
       }
-    }
 
-    if (found > 0) {
-      map.fitBounds(bounds, {
-        padding: 60,
-        maxZoom: 14
-      });
-      message.textContent = `${found} places shown on the map.`;
-    } else {
-      const firstError = searchErrors[0];
-      message.textContent = firstError
-        ? 'Map search error — ' + firstError
-        : 'No matching places were returned. Please check the destination and try again.';
+      if (found > 0) {
+        map.fitBounds(bounds, {
+          padding: 60,
+          maxZoom: 14
+        });
+
+        message.textContent = `${found} places shown on the map.`;
+      } else {
+        message.textContent = searchErrors[0]
+          ? 'Map search error — ' + searchErrors[0]
+          : 'No matching places were found inside this destination.';
+      }
+
+    } catch (error) {
+      console.error('[TRIPMATE MAP]', error);
+      message.textContent = error.message;
     }
   });
 }
