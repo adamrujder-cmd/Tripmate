@@ -187,11 +187,13 @@ async function searchMapbox(query, extraParams = {}) {
 
   url.searchParams.set('q', query);
   url.searchParams.set('access_token', MAPBOX_ACCESS_TOKEN);
-  url.searchParams.set('limit', '1');
+  url.searchParams.set('limit', '5');
   url.searchParams.set('language', 'en');
 
   Object.entries(extraParams).forEach(([key, value]) => {
-    if (value) url.searchParams.set(key, value);
+    if (value !== undefined && value !== null && value !== '') {
+      url.searchParams.set(key, String(value));
+    }
   });
 
   const response = await fetch(url);
@@ -206,7 +208,27 @@ async function searchMapbox(query, extraParams = {}) {
   return response.json();
 }
 
-async function getDestinationBounds(destination) {
+function distanceInKm(pointA, pointB) {
+  const toRadians = value => value * Math.PI / 180;
+  const earthRadius = 6371;
+
+  const lat1 = toRadians(pointA[1]);
+  const lat2 = toRadians(pointB[1]);
+  const deltaLat = toRadians(pointB[1] - pointA[1]);
+  const deltaLon = toRadians(pointB[0] - pointA[0]);
+
+  const a =
+    Math.sin(deltaLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) *
+    Math.sin(deltaLon / 2) ** 2;
+
+  return earthRadius * 2 * Math.atan2(
+    Math.sqrt(a),
+    Math.sqrt(1 - a)
+  );
+}
+
+async function getDestinationInfo(destination) {
   const data = await searchMapbox(destination, {
     types: 'place,locality,region,district'
   });
@@ -217,30 +239,99 @@ async function getDestinationBounds(destination) {
     throw new Error('Destination could not be found: ' + destination);
   }
 
-  const coordinates = feature.geometry?.coordinates;
+  const center = feature.geometry?.coordinates;
+  const bbox = feature.properties?.bbox || feature.bbox;
 
-  if (!coordinates || coordinates.length !== 2) {
+  if (!center || center.length !== 2) {
     throw new Error('Destination coordinates are missing.');
   }
 
-  let bbox = feature.properties?.bbox || feature.bbox;
+  let searchBounds;
 
-  if (!bbox || bbox.length !== 4) {
-    const longitude = coordinates[0];
-    const latitude = coordinates[1];
-
-    bbox = [
-      longitude - 0.25,
-      latitude - 0.20,
-      longitude + 0.25,
-      latitude + 0.20
+  if (bbox && bbox.length === 4) {
+    searchBounds = bbox;
+  } else {
+    searchBounds = [
+      center[0] - 0.20,
+      center[1] - 0.15,
+      center[0] + 0.20,
+      center[1] + 0.15
     ];
   }
 
+  const diagonal = distanceInKm(
+    [searchBounds[0], searchBounds[1]],
+    [searchBounds[2], searchBounds[3]]
+  );
+
+  const maxDistanceKm = Math.max(
+    8,
+    Math.min(30, diagonal * 0.28)
+  );
+
   return {
-    bbox: bbox.join(','),
-    center: coordinates
+    center,
+    bbox: searchBounds.join(','),
+    maxDistanceKm
   };
+}
+
+async function findBestStop(stop, destinationInfo) {
+  const data = await searchMapbox(stop.name, {
+    bbox: destinationInfo.bbox,
+    proximity: destinationInfo.center.join(','),
+    types: 'poi,address,place,locality'
+  });
+
+  const features = data.features || [];
+
+  const candidates = features
+    .map(feature => {
+      const coordinates = feature.geometry?.coordinates;
+
+      if (!coordinates || coordinates.length !== 2) {
+        return null;
+      }
+
+      const distance = distanceInKm(
+        destinationInfo.center,
+        coordinates
+      );
+
+      return {
+        feature,
+        coordinates,
+        distance,
+        name: (
+          feature.properties?.name ||
+          feature.properties?.name_preferred ||
+          ''
+        ).toLowerCase()
+      };
+    })
+    .filter(Boolean)
+    .filter(candidate =>
+      candidate.distance <= destinationInfo.maxDistanceKm
+    );
+
+  if (!candidates.length) {
+    return null;
+  }
+
+  const requestedName = stop.name.toLowerCase().trim();
+
+  candidates.sort((a, b) => {
+    const aExact = a.name === requestedName ? 1 : 0;
+    const bExact = b.name === requestedName ? 1 : 0;
+
+    if (aExact !== bExact) {
+      return bExact - aExact;
+    }
+
+    return a.distance - b.distance;
+  });
+
+  return candidates[0];
 }
 
 async function addMapToTrip(plan, destination) {
@@ -284,10 +375,9 @@ async function addMapToTrip(plan, destination) {
     try {
       message.textContent = 'Locating destination…';
 
-      const destinationData = await getDestinationBounds(destination);
-      const destinationBounds = destinationData.bbox;
+      const destinationInfo = await getDestinationInfo(destination);
 
-      map.setCenter(destinationData.center);
+      map.setCenter(destinationInfo.center);
       map.setZoom(11);
 
       const stops = (plan.days || []).flatMap(day =>
@@ -299,22 +389,16 @@ async function addMapToTrip(plan, destination) {
 
       const bounds = new mapboxgl.LngLatBounds();
       let found = 0;
-      const searchErrors = [];
+      const errors = [];
 
-      message.textContent = 'Finding itinerary stops inside your destination…';
+      message.textContent = 'Checking locations and distances…';
 
       for (const stop of stops) {
         try {
-          const data = await searchMapbox(stop.name, {
-            bbox: destinationBounds,
-            types: 'poi,address,place,locality'
-          });
+          const candidate = await findBestStop(stop, destinationInfo);
 
-          const feature = data.features?.[0];
-          const coordinates = feature?.geometry?.coordinates;
-
-          if (!coordinates || coordinates.length !== 2) {
-            searchErrors.push('No local match for: ' + stop.name);
+          if (!candidate) {
+            errors.push(stop.name + ': no suitable nearby result');
             continue;
           }
 
@@ -324,23 +408,28 @@ async function addMapToTrip(plan, destination) {
           title.textContent = stop.name;
 
           const dayLabel = document.createElement('p');
-          dayLabel.textContent = `Day ${stop.day} · ${stop.time || ''}`;
+          dayLabel.textContent =
+            `Day ${stop.day} · ${stop.time || ''}`;
 
-          popup.append(title, dayLabel);
+          const distanceLabel = document.createElement('small');
+          distanceLabel.textContent =
+            `${candidate.distance.toFixed(1)} km from destination center`;
+
+          popup.append(title, dayLabel, distanceLabel);
 
           new mapboxgl.Marker()
-            .setLngLat(coordinates)
+            .setLngLat(candidate.coordinates)
             .setPopup(
               new mapboxgl.Popup({ offset: 25 }).setDOMContent(popup)
             )
             .addTo(map);
 
-          bounds.extend(coordinates);
+          bounds.extend(candidate.coordinates);
           found++;
 
         } catch (error) {
           console.warn('Could not locate:', stop.name, error);
-          searchErrors.push(error.message || 'Unknown search error');
+          errors.push(stop.name + ': ' + error.message);
         }
       }
 
@@ -350,11 +439,11 @@ async function addMapToTrip(plan, destination) {
           maxZoom: 14
         });
 
-        message.textContent = `${found} places shown on the map.`;
+        message.textContent =
+          `${found} places shown on the map.`;
       } else {
-        message.textContent = searchErrors[0]
-          ? 'Map search error — ' + searchErrors[0]
-          : 'No matching places were found inside this destination.';
+        message.textContent = errors[0] ||
+          'No suitable places were found in this destination.';
       }
 
     } catch (error) {
