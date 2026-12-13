@@ -1,59 +1,330 @@
 
 <!doctype html>
-<html lang="en">
+<html lang="cs">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TRIPMATE — Google Maps test</title>
+  <title>TRIPMATE — Google Maps Places & Routes Test</title>
+
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: Arial, sans-serif; background: #f5f5f5; color: #222; }
-    header { padding: 18px 22px; background: #17211d; color: white; }
-    h1 { margin: 0; font-size: 20px; }
-    p { margin: 8px 0 0; color: #d7e0da; font-size: 14px; }
-    #map { width: 100%; height: calc(100vh - 82px); min-height: 420px; }
-    #status { padding: 10px 22px; background: #fff4d6; color: #614b00; font-size: 14px; }
+
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #f3f5f4;
+      color: #17211d;
+    }
+
+    header {
+      padding: 18px;
+      background: #17211d;
+      color: white;
+    }
+
+    h1 { margin: 0; font-size: 21px; }
+    header p { margin: 7px 0 0; color: #d7e0da; font-size: 14px; }
+
+    .status {
+      padding: 12px 18px;
+      background: #fff3cd;
+      color: #624d00;
+      font-size: 14px;
+    }
+
+    main { padding: 16px; }
+
+    .panel {
+      background: white;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 8px #0000000d;
+    }
+
+    h2 { font-size: 17px; margin: 0 0 12px; }
+
+    input {
+      width: 100%;
+      padding: 13px;
+      border: 1px solid #cbd3ce;
+      border-radius: 8px;
+      font-size: 15px;
+      margin-bottom: 10px;
+    }
+
+    button {
+      width: 100%;
+      padding: 13px;
+      border: 0;
+      border-radius: 8px;
+      background: #17211d;
+      color: white;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .5; }
+
+    #map {
+      width: 100%;
+      height: 480px;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    gmp-map {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    gmp-place-search {
+      display: block;
+      width: 100%;
+      color-scheme: light;
+    }
+
+    .route-result {
+      margin-top: 12px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 600px) {
+      main { padding: 10px; }
+      #map { height: 420px; }
+    }
   </style>
+
+  <script>
+    (g => {
+      var h, a, k, p = "The Google Maps JavaScript API",
+        c = "google", l = "importLibrary", q = "__ib__",
+        m = document, b = window;
+
+      b = b[c] || (b[c] = {});
+      var d = b.maps || (b.maps = {}),
+        r = new Set(),
+        e = new URLSearchParams(),
+        u = () => h || (h = new Promise(async (f, n) => {
+          await (a = m.createElement("script"));
+          e.set("libraries", [...r] + "");
+          for (k in g) {
+            e.set(
+              k.replace(/[A-Z]/g, t => "_" + t[0].toLowerCase()),
+              g[k]
+            );
+          }
+          e.set("callback", c + ".maps." + q);
+          a.src = `https://maps.${c}apis.com/maps/api/js?` + e;
+          d[q] = f;
+          a.onerror = () => n(Error(p + " could not load."));
+          m.head.append(a);
+        }));
+
+      if (d[l]) {
+        console.warn(p + " only loads once. Ignoring:", g);
+      } else {
+        d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
+      }
+    })({
+      key: "AIzaSyBHW6UPtvEIzmz41gNhfd7ikRkK5NI8ofE",
+      v: "weekly"
+    });
+  </script>
 </head>
+
 <body>
   <header>
     <h1>TRIPMATE — Google Maps test</h1>
-    <p>This is a separate test page. The live TRIPMATE map is unchanged.</p>
+    <p>Places search and walking routes prototype</p>
   </header>
-  <div id="status">Loading Google Maps…</div>
-  <div id="map"></div>
 
-  <script>
-    function initMap() {
-      const center = { lat: 50.0755, lng: 14.4378 };
-      const map = new google.maps.Map(document.getElementById("map"), {
-        center,
-        zoom: 12,
+  <div id="status" class="status">Loading Google Maps and Places UI Kit…</div>
+
+  <main>
+    <section class="panel">
+      <h2>1. Search for places</h2>
+
+      <input
+        id="place-query"
+        type="text"
+        value="Prague Castle, Prague, Czechia"
+        placeholder="Search for a place">
+
+      <button id="search-button">Search places</button>
+
+      <div style="margin-top:14px">
+        <gmp-place-search selectable>
+          <gmp-place-all-content></gmp-place-all-content>
+          <gmp-place-text-search-request
+            max-result-count="5">
+          </gmp-place-text-search-request>
+        </gmp-place-search>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>2. Walking route test</h2>
+      <p>
+        Prague Castle → Charles Bridge →
+        Old Town Square
+      </p>
+
+      <button id="route-button">Calculate walking route</button>
+
+      <div id="route-result" class="route-result">
+        Route not calculated yet.
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>3. Google map</h2>
+      <div id="map">
+        <gmp-map
+          center="50.0875,14.4070"
+          zoom="14"
+          map-id="DEMO_MAP_ID">
+        </gmp-map>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    let map;
+    let placeSearch;
+    let placeSearchRequest;
+    let currentPolylines = [];
+
+    const status = document.getElementById("status");
+    const routeResult = document.getElementById("route-result");
+    const routeButton = document.getElementById("route-button");
+    const searchButton = document.getElementById("search-button");
+    const queryInput = document.getElementById("place-query");
+
+    async function initialize() {
+      const [{ Map }, { PlaceSearchElement }, { Route }] =
+        await Promise.all([
+          google.maps.importLibrary("maps"),
+          google.maps.importLibrary("places"),
+          google.maps.importLibrary("routes")
+        ]);
+
+      map = document.querySelector("gmp-map");
+      placeSearch = document.querySelector("gmp-place-search");
+      placeSearchRequest = document.querySelector(
+        "gmp-place-text-search-request"
+      );
+
+      map.innerMap.setOptions({
         mapTypeControl: true,
         streetViewControl: false,
         fullscreenControl: true
       });
 
-      new google.maps.Marker({
-        position: center,
-        map,
-        title: "Prague — TRIPMATE test"
+      placeSearchRequest.locationBias = {
+        lat: 50.0875,
+        lng: 14.4070
+      };
+
+      placeSearchRequest.textQuery = queryInput.value;
+
+      searchButton.addEventListener("click", searchPlaces);
+
+      queryInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") searchPlaces();
       });
 
-      document.getElementById("status").textContent =
-        "Success — Google Maps loaded and the test marker is visible.";
-      document.getElementById("status").style.background = "#e5f5e9";
-      document.getElementById("status").style.color = "#155724";
+      routeButton.addEventListener("click", calculateRoute);
+
+      status.textContent =
+        "Success — Google Maps and Places UI Kit loaded.";
+
+      status.style.background = "#e5f5e9";
+      status.style.color = "#155724";
     }
 
-    window.gm_authFailure = function () {
-      document.getElementById("status").textContent =
-        "Google Maps authentication failed. Check that the Demo Key was copied correctly.";
-    };
-  </script>
+    function searchPlaces() {
+      const query = queryInput.value.trim();
 
-  <script async
-    src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBHW6UPtvEIzmz41gNhfd7ikRkK5NI8ofE&callback=initMap&v=weekly">
+      if (!query) {
+        status.textContent = "Enter a place to search.";
+        return;
+      }
+
+      placeSearchRequest.textQuery = query;
+
+      status.textContent = "Searching Google Places…";
+      status.style.background = "#fff3cd";
+      status.style.color = "#624d00";
+    }
+
+    async function calculateRoute() {
+      routeButton.disabled = true;
+      routeResult.textContent = "Calculating walking route…";
+
+      try {
+        const { Route } = await google.maps.importLibrary("routes");
+
+        const request = {
+          origin: "Prague Castle, Prague, Czechia",
+          destination: "Old Town Square, Prague, Czechia",
+          intermediates: [
+            {
+              location: "Charles Bridge, Prague, Czechia"
+            }
+          ],
+          travelMode: "WALK",
+          fields: [
+            "path",
+            "distanceMeters",
+            "durationMillis"
+          ]
+        };
+
+        const { routes } = await Route.computeRoutes(request);
+
+        if (!routes || routes.length === 0) {
+          throw new Error("Google did not find a route.");
+        }
+
+        currentPolylines.forEach(line => line.setMap(null));
+        currentPolylines = routes[0].createPolylines();
+
+        currentPolylines.forEach(line => {
+          line.setMap(map.innerMap);
+        });
+
+        const bounds = new google.maps.LatLngBounds();
+
+        routes[0].path.forEach(point => bounds.extend(point));
+        map.innerMap.fitBounds(bounds);
+
+        const km = (routes[0].distanceMeters / 1000).toFixed(2);
+        const minutes = Math.round(routes[0].durationMillis / 60000);
+
+        routeResult.textContent =
+          `Success — Google calculated the walking route. ` +
+          `Distance: ${km} km. Estimated time: ${minutes} minutes.`;
+
+      } catch (error) {
+        console.error(error);
+        routeResult.textContent =
+          "Route error: " + (error.message || "Unknown error");
+      } finally {
+        routeButton.disabled = false;
+      }
+    }
+
+    initialize().catch(error => {
+      console.error(error);
+      status.textContent =
+        "Google Maps error: " + (error.message || "Unknown error");
+      status.style.background = "#f8d7da";
+      status.style.color = "#721c24";
+    });
   </script>
 </body>
 </html>
