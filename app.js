@@ -773,7 +773,152 @@ async function addMapToTrip(plan, destination) {
             orderText
           );
 
+          
           new mapboxgl.Marker({ color })
             .setLngLat(item.coordinates)
             .setPopup(
-              new mapboxgl.P
+              new mapboxgl.Popup({ offset: 25 })
+                .setDOMContent(popupContent)
+            )
+            .addTo(map);
+
+          bounds.extend(item.coordinates);
+          totalFound++;
+        });
+
+        if (
+          dayStops.length >= 2 &&
+          locatedStops.length === dayStops.length
+        ) {
+          message.textContent =
+            `Calculating complete walking route for day ${day.day}…`;
+
+          try {
+            const route = await getWalkingRoute(
+              locatedStops.map(item => item.coordinates)
+            );
+
+            const sourceId = `walking-route-${dayIndex}`;
+            const layerId = `walking-route-line-${dayIndex}`;
+
+            map.addSource(sourceId, {
+              type: 'geojson',
+              data: {
+                type: 'Feature',
+                properties: {
+                  day: day.day
+                },
+                geometry: route.geometry
+              }
+            });
+
+            map.addLayer({
+              id: layerId,
+              type: 'line',
+              source: sourceId,
+              layout: {
+                'line-join': 'round',
+                'line-cap': 'round'
+              },
+              paint: {
+                'line-color': color,
+                'line-width': 5,
+                'line-opacity': 0.9
+              }
+            });
+
+            const summary = document.createElement('span');
+
+            summary.textContent =
+              `Day ${day.day}: ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`;
+
+            summary.style.fontSize = '13px';
+            summary.style.padding = '7px 10px';
+            summary.style.borderRadius = '8px';
+            summary.style.background = '#f1f3f7';
+
+            routeSummary.append(summary);
+            totalRoutes++;
+
+          } catch (error) {
+            console.warn(
+              `Walking route failed for day ${day.day}:`,
+              error
+            );
+
+            const warning = document.createElement('span');
+
+            warning.textContent =
+              `Day ${day.day}: walking route unavailable`;
+
+            warning.style.fontSize = '13px';
+            warning.style.color = '#a15c00';
+
+            routeSummary.append(warning);
+          }
+
+        } else {
+          const note = document.createElement('span');
+
+          note.textContent = locatedStops.length !== dayStops.length
+            ? `Day ${day.day}: incomplete map matches — full route not drawn`
+            : `Day ${day.day}: not enough stops for a route`;
+
+          note.style.fontSize = '13px';
+          note.style.color = '#a15c00';
+
+          routeSummary.append(note);
+        }
+      }
+
+      if (totalFound > 0) {
+        map.fitBounds(bounds, {
+          padding: 65,
+          maxZoom: 14
+        });
+      }
+
+      if (totalSkipped === 0) {
+        message.textContent =
+          `${totalFound} of ${totalFound} stops matched. ${totalRoutes} complete walking routes calculated.`;
+      } else {
+        message.textContent =
+          `${totalFound} stops matched. ${totalSkipped} could not be matched confidently. ${totalRoutes} complete walking routes calculated.`;
+
+        const missingList = document.createElement('details');
+        missingList.style.marginTop = '10px';
+
+        const summary = document.createElement('summary');
+        summary.textContent = 'See stops not matched on the map';
+
+        const list = document.createElement('ul');
+
+        missingNames.forEach(name => {
+          const item = document.createElement('li');
+          item.textContent = name;
+          list.append(item);
+        });
+
+        missingList.append(summary, list);
+        section.append(missingList);
+      }
+
+      if (totalFound === 0) {
+        message.textContent =
+          'No places could be confidently matched to the destination.';
+      }
+
+    } catch (error) {
+      console.error('[TRIPMATE MAP]', error);
+      message.textContent = error.message;
+    }
+  });
+}
+
+document.querySelector('#new-trip').addEventListener('click', () => {
+  results.hidden = true;
+
+  document.querySelector('#planner').scrollIntoView({
+    behavior: 'smooth'
+  });
+});
