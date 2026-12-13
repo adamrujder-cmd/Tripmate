@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TRIPMATE — Google Maps Places & Routes Test</title>
+  <title>TRIPMATE — Google Maps Routes Test</title>
 
   <style>
     * { box-sizing: border-box; }
@@ -130,7 +130,7 @@
         d[l] = (f, ...n) => r.add(f) && u().then(() => d[l](f, ...n));
       }
     })({
-      key: "AIzaSyBHW6UPtvEIzmz41gNhfd7ikRkK5NI8ofE",
+      key: "YOUR_EXISTING_GOOGLE_MAPS_KEY",
       v: "weekly"
     });
   </script>
@@ -139,10 +139,12 @@
 <body>
   <header>
     <h1>TRIPMATE — Google Maps test</h1>
-    <p>Places search and walking routes prototype</p>
+    <p>Places search and driving routes prototype</p>
   </header>
 
-  <div id="status" class="status">Loading Google Maps and Places UI Kit…</div>
+  <div id="status" class="status">
+    Loading Google Maps and Places UI Kit…
+  </div>
 
   <main>
     <section class="panel">
@@ -159,24 +161,23 @@
       <div style="margin-top:14px">
         <gmp-place-search selectable>
           <gmp-place-all-content></gmp-place-all-content>
-          <gmp-place-text-search-request
-            max-result-count="5">
+          <gmp-place-text-search-request max-result-count="5">
           </gmp-place-text-search-request>
         </gmp-place-search>
       </div>
     </section>
 
     <section class="panel">
-      <h2>2. Walking route test</h2>
+      <h2>2. Driving route test</h2>
       <p>
-        Prague Castle → Charles Bridge →
-        Old Town Square
+        Prague Castle → Dancing House →
+        Wenceslas Square
       </p>
 
-      <button id="route-button">Calculate walking route</button>
+      <button id="route-button">Calculate driving route</button>
 
       <div id="route-result" class="route-result">
-        Route not calculated yet.
+        Driving route not calculated yet.
       </div>
     </section>
 
@@ -186,7 +187,7 @@
         <gmp-map
           center="50.0875,14.4070"
           zoom="14"
-          map-id="DEMO_MAP_ID">
+          map-id="AIzaSyBHW6UPtvEIzmz41gNhfd7ikRkK5NI8ofE">
         </gmp-map>
       </div>
     </section>
@@ -194,7 +195,6 @@
 
   <script type="module">
     let map;
-    let placeSearch;
     let placeSearchRequest;
     let currentPolylines = [];
 
@@ -205,15 +205,14 @@
     const queryInput = document.getElementById("place-query");
 
     async function initialize() {
-      const [{ Map }, { PlaceSearchElement }, { Route }] =
-        await Promise.all([
-          google.maps.importLibrary("maps"),
-          google.maps.importLibrary("places"),
-          google.maps.importLibrary("routes")
-        ]);
+      await Promise.all([
+        google.maps.importLibrary("maps"),
+        google.maps.importLibrary("places"),
+        google.maps.importLibrary("routes")
+      ]);
 
       map = document.querySelector("gmp-map");
-      placeSearch = document.querySelector("gmp-place-search");
+
       placeSearchRequest = document.querySelector(
         "gmp-place-text-search-request"
       );
@@ -263,20 +262,21 @@
 
     async function calculateRoute() {
       routeButton.disabled = true;
-      routeResult.textContent = "Calculating walking route…";
+      routeResult.textContent = "Calculating driving route…";
 
       try {
-        const { Route } = await google.maps.importLibrary("routes");
+        const { Route } =
+          await google.maps.importLibrary("routes");
 
         const request = {
           origin: "Prague Castle, Prague, Czechia",
-          destination: "Old Town Square, Prague, Czechia",
+          destination: "Wenceslas Square, Prague, Czechia",
           intermediates: [
             {
-              location: "Charles Bridge, Prague, Czechia"
+              location: "Dancing House, Prague, Czechia"
             }
           ],
-          travelMode: "WALKING",
+          travelMode: "DRIVING",
           fields: [
             "path",
             "distanceMeters",
@@ -287,10 +287,11 @@
         const { routes } = await Route.computeRoutes(request);
 
         if (!routes || routes.length === 0) {
-          throw new Error("Google did not find a route.");
+          throw new Error("Google did not find a driving route.");
         }
 
         currentPolylines.forEach(line => line.setMap(null));
+
         currentPolylines = routes[0].createPolylines();
 
         currentPolylines.forEach(line => {
@@ -302,17 +303,22 @@
         routes[0].path.forEach(point => bounds.extend(point));
         map.innerMap.fitBounds(bounds);
 
-        const km = (routes[0].distanceMeters / 1000).toFixed(2);
-        const minutes = Math.round(routes[0].durationMillis / 60000);
+        const km =
+          (routes[0].distanceMeters / 1000).toFixed(2);
+
+        const minutes =
+          Math.round(routes[0].durationMillis / 60000);
 
         routeResult.textContent =
-          `Success — Google calculated the walking route. ` +
+          `Success — Google calculated the driving route. ` +
           `Distance: ${km} km. Estimated time: ${minutes} minutes.`;
 
       } catch (error) {
         console.error(error);
+
         routeResult.textContent =
           "Route error: " + (error.message || "Unknown error");
+
       } finally {
         routeButton.disabled = false;
       }
@@ -320,8 +326,10 @@
 
     initialize().catch(error => {
       console.error(error);
+
       status.textContent =
         "Google Maps error: " + (error.message || "Unknown error");
+
       status.style.background = "#f8d7da";
       status.style.color = "#721c24";
     });
