@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TRIPMATE — Google Maps Routes Test</title>
+  <title>TRIPMATE — Google Maps London Test</title>
 
   <style>
     * { box-sizing: border-box; }
@@ -138,8 +138,8 @@
 
 <body>
   <header>
-    <h1>TRIPMATE — Google Maps test</h1>
-    <p>Places search and driving routes prototype</p>
+    <h1>TRIPMATE — Google Maps London Test</h1>
+    <p>Global Places search and driving routes prototype</p>
   </header>
 
   <div id="status" class="status">
@@ -153,7 +153,7 @@
       <input
         id="place-query"
         type="text"
-        value="Prague Castle, Prague, Czechia"
+        value="Tower Bridge, London, United Kingdom"
         placeholder="Search for a place">
 
       <button id="search-button">Search places</button>
@@ -168,26 +168,25 @@
     </section>
 
     <section class="panel">
-      <h2>2. Driving route test</h2>
+      <h2>2. London driving route test</h2>
       <p>
-        Prague Castle → Dancing House →
-        Wenceslas Square
+        Tower Bridge → London Eye →
+        Buckingham Palace
       </p>
 
       <button id="route-button">Calculate driving route</button>
 
       <div id="route-result" class="route-result">
-        Driving route not calculated yet.
+        London driving route not calculated yet.
       </div>
     </section>
 
     <section class="panel">
-      <h2>3. Google map</h2>
+      <h2>3. Google map — London</h2>
       <div id="map">
         <gmp-map
-          center="50.0875,14.4070"
-          zoom="14"
-          map-id="AIzaSyBHW6UPtvEIzmz41gNhfd7ikRkK5NI8ofE">
+          center="51.5055,-0.0754"
+          zoom="13">
         </gmp-map>
       </div>
     </section>
@@ -224,8 +223,8 @@
       });
 
       placeSearchRequest.locationBias = {
-        lat: 50.0875,
-        lng: 14.4070
+        lat: 51.5055,
+        lng: -0.0754
       };
 
       placeSearchRequest.textQuery = queryInput.value;
@@ -262,18 +261,18 @@
 
     async function calculateRoute() {
       routeButton.disabled = true;
-      routeResult.textContent = "Calculating driving route…";
+      routeResult.textContent = "Calculating London driving route…";
 
       try {
         const { Route } =
           await google.maps.importLibrary("routes");
 
         const request = {
-          origin: "Prague Castle, Prague, Czechia",
-          destination: "Wenceslas Square, Prague, Czechia",
+          origin: "Tower Bridge, London, United Kingdom",
+          destination: "Buckingham Palace, London, United Kingdom",
           intermediates: [
             {
-              location: "Dancing House, Prague, Czechia"
+              location: "London Eye, London, United Kingdom"
             }
           ],
           travelMode: "DRIVING",
@@ -287,7 +286,7 @@
         const { routes } = await Route.computeRoutes(request);
 
         if (!routes || routes.length === 0) {
-          throw new Error("Google did not find a driving route.");
+          throw new Error("Google did not find a driving route in London.");
         }
 
         currentPolylines.forEach(line => line.setMap(null));
@@ -310,7 +309,7 @@
           Math.round(routes[0].durationMillis / 60000);
 
         routeResult.textContent =
-          `Success — Google calculated the driving route. ` +
+          `Success — Google calculated the London driving route. ` +
           `Distance: ${km} km. Estimated time: ${minutes} minutes.`;
 
       } catch (error) {
