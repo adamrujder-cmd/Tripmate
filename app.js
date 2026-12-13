@@ -306,6 +306,88 @@ function normalizePlaceName(value) {
     .trim();
 }
 
+function getPlaceNameVariants(name) {
+  const original = String(name || '').trim();
+  const variants = [original];
+
+  const simplified = original
+    .replace(/\b(area|streets|street walk|riverfront walk)\b/gi, '')
+    .replace(/\bwalk near\b.*$/i, '')
+    .replace(/\band castle courtyards\b/gi, '')
+    .replace(/\band lesser town streets\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,–-]+|[\s,–-]+$/g, '')
+    .trim();
+
+  if (simplified && simplified !== original) {
+    variants.push(simplified);
+  }
+
+  const beforeAnd = simplified.split(/\s+and\s+/i)[0]?.trim();
+
+  if (beforeAnd && beforeAnd !== simplified) {
+    variants.push(beforeAnd);
+  }
+
+  return [...new Set(variants.filter(Boolean))];
+}
+
+function scoreNameMatch(candidateName, variants) {
+  const candidate = normalizePlaceName(candidateName);
+
+  if (!candidate) return 0;
+
+  let bestScore = 0;
+
+  for (const variant of variants) {
+    const requested = normalizePlaceName(variant);
+
+    if (!requested) continue;
+
+    if (candidate === requested) {
+      bestScore = Math.max(bestScore, 1);
+      continue;
+    }
+
+    if (candidate.includes(requested) || requested.includes(candidate)) {
+      bestScore = Math.max(bestScore, 0.9);
+      continue;
+    }
+
+    const words = requested.split(' ').filter(word => word.length > 2);
+    if (!words.length) continue;
+
+    const matches = words.filter(word => candidate.includes(word)).length;
+    bestScore = Math.max(bestScore, matches / words.length);
+  }
+
+  return bestScore;
+}
+
+function scoreLocationMatch(candidateAddress, requestedLocation) {
+  const address = normalizePlaceName(candidateAddress);
+  const location = normalizePlaceName(requestedLocation);
+
+  if (!address || !location) return 0;
+
+  if (address.includes(location)) return 1;
+
+  const ignored = new Set([
+    'prague', 'praha', 'czech', 'republic',
+    'czechia', 'street', 'st'
+  ]);
+
+  const words = location
+    .split(' ')
+    .filter(word => word.length > 2 && !ignored.has(word));
+
+  if (!words.length) return 0;
+
+  const matches = words.filter(word => address.includes(word)).length;
+
+  return matches / words.length;
+}
+
 async function findBestStop(stop, destinationInfo, destination) {
   const stopName = String(stop.name || '').trim();
   const stopLocation = String(stop.location || '').trim();
@@ -318,101 +400,138 @@ async function findBestStop(stop, destinationInfo, destination) {
     return null;
   }
 
-  const query = `${stopName}, ${stopLocation}, ${destination}`;
+  const nameVariants = getPlaceNameVariants(stopName);
+  const queries = [];
 
-  const data = await searchMapbox(query, {
-    bbox: destinationInfo.bbox,
-    proximity: destinationInfo.center.join(','),
-    types: 'poi,address'
-  });
+  for (const variant of nameVariants) {
+    queries.push(`${variant}, ${stopLocation}, ${destination}`);
+    queries.push(`${variant}, ${destination}`);
+  }
 
-  const features = data.features || [];
-  const requestedName = normalizePlaceName(stopName);
-  const requestedWords = requestedName
-    .split(' ')
-    .filter(word => word.length > 2);
+  queries.push(`${stopLocation}, ${destination}`);
 
-  const candidates = features
-    .map(feature => {
-      const coordinates = feature.geometry?.coordinates;
+  const uniqueQueries = [...new Set(queries)];
+  const allCandidates = new Map();
 
-      if (!coordinates || coordinates.length !== 2) {
-        return null;
+  for (const query of uniqueQueries) {
+    try {
+      const data = await searchMapbox(query, {
+        bbox: destinationInfo.bbox,
+        proximity: destinationInfo.center.join(','),
+        types: 'poi,address,neighborhood,locality'
+      });
+
+      for (const feature of data.features || []) {
+        const coordinates = feature.geometry?.coordinates;
+
+        if (!coordinates || coordinates.length !== 2) continue;
+
+        const properties = feature.properties || {};
+        const candidateName =
+          properties.name || properties.name_preferred || '';
+
+        const candidateAddress =
+          properties.full_address ||
+          properties.place_formatted ||
+          '';
+
+        const distance = distanceInKm(
+          destinationInfo.center,
+          coordinates
+        );
+
+        if (distance > destinationInfo.maxDistanceKm) continue;
+
+        const nameScore = scoreNameMatch(
+          candidateName,
+          nameVariants
+        );
+
+        const locationScore = scoreLocationMatch(
+          candidateAddress,
+          stopLocation
+        );
+
+        if (nameScore < 0.5) continue;
+
+        const proximityScore = Math.max(
+          0,
+          1 - distance / destinationInfo.maxDistanceKm
+        );
+
+        const totalScore =
+          nameScore * 0.65 +
+          locationScore * 0.25 +
+          proximityScore * 0.10;
+
+        const key = coordinates.join(',');
+
+        const candidate = {
+          feature,
+          coordinates,
+          candidateName,
+          candidateAddress,
+          distance,
+          nameScore,
+          locationScore,
+          totalScore
+        };
+
+        const previous = allCandidates.get(key);
+
+        if (!previous || candidate.totalScore > previous.totalScore) {
+          allCandidates.set(key, candidate);
+        }
       }
 
-      const properties = feature.properties || {};
-
-      const candidateName = normalizePlaceName(
-        properties.name || properties.name_preferred || ''
+    } catch (error) {
+      console.warn(
+        '[TRIPMATE MAP] Search attempt failed:',
+        query,
+        error.message
       );
+    }
+  }
 
-      const fullAddress = normalizePlaceName(
-        properties.full_address ||
-        properties.place_formatted ||
-        ''
-      );
-
-      const distance = distanceInKm(
-        destinationInfo.center,
-        coordinates
-      );
-
-      const matchingWords = requestedWords.filter(word =>
-        candidateName.includes(word)
-      ).length;
-
-      const nameScore = requestedWords.length
-        ? matchingWords / requestedWords.length
-        : 0;
-
-      const normalizedLocation = normalizePlaceName(stopLocation);
-
-      const locationScore =
-        fullAddress.includes(normalizedLocation) ||
-        normalizedLocation.includes(fullAddress)
-          ? 1
-          : 0;
-
-      return {
-        feature,
-        coordinates,
-        distance,
-        candidateName,
-        fullAddress,
-        nameScore,
-        locationScore
-      };
-    })
-    .filter(Boolean)
-    .filter(candidate =>
-      candidate.distance <= destinationInfo.maxDistanceKm
-    )
-    .filter(candidate =>
-      candidate.nameScore >= 0.5
-    );
+  const candidates = [...allCandidates.values()];
 
   if (!candidates.length) {
     console.warn(
-      '[TRIPMATE MAP] No sufficiently matching result:',
+      '[TRIPMATE MAP] No confident match:',
       stopName,
       stopLocation
     );
     return null;
   }
 
-  candidates.sort((a, b) => {
-    if (a.nameScore !== b.nameScore) {
-      return b.nameScore - a.nameScore;
-    }
+  candidates.sort((a, b) => b.totalScore - a.totalScore);
 
-    if (a.locationScore !== b.locationScore) {
-      return b.locationScore - a.locationScore;
-    }
+  const best = candidates[0];
+  const second = candidates[1];
 
-    return a.distance - b.distance;
-  });
+  if (best.nameScore < 0.6) {
+    console.warn(
+      '[TRIPMATE MAP] Name match too weak:',
+      stopName,
+      best
+    );
+    return null;
+  }
 
-  return candidates[0];
+  if (
+    second &&
+    best.totalScore - second.totalScore < 0.035 &&
+    best.nameScore < 0.95
+  ) {
+    console.warn(
+      '[TRIPMATE MAP] Search result is ambiguous:',
+      stopName,
+      candidates.slice(0, 2)
+    );
+    return null;
+  }
+
+  return best;
 }
 
 async function getWalkingRoute(coordinates) {
@@ -555,6 +674,8 @@ async function addMapToTrip(plan, destination) {
       let totalRoutes = 0;
       let totalSkipped = 0;
 
+      const missingNames = [];
+
       for (
         let dayIndex = 0;
         dayIndex < (plan.days || []).length;
@@ -562,6 +683,7 @@ async function addMapToTrip(plan, destination) {
       ) {
         const day = plan.days[dayIndex];
         const color = dayColors[dayIndex % dayColors.length];
+        const dayStops = day.stops || [];
 
         const legendItem = document.createElement('span');
         legendItem.style.display = 'inline-flex';
@@ -584,8 +706,12 @@ async function addMapToTrip(plan, destination) {
 
         message.textContent = `Finding places for day ${day.day}…`;
 
-        for (const stop of (day.stops || [])) {
-          if (!stop.name) continue;
+        for (const stop of dayStops) {
+          if (!stop.name) {
+            totalSkipped++;
+            missingNames.push(`Day ${day.day}: unnamed stop`);
+            continue;
+          }
 
           try {
             const candidate = await findBestStop(
@@ -596,17 +722,20 @@ async function addMapToTrip(plan, destination) {
 
             if (!candidate) {
               totalSkipped++;
+              missingNames.push(`Day ${day.day}: ${stop.name}`);
               continue;
             }
 
             locatedStops.push({
               stop,
               coordinates: candidate.coordinates,
-              displayAddress: candidate.fullAddress
+              displayAddress: candidate.candidateAddress
             });
 
           } catch (error) {
             totalSkipped++;
+            missingNames.push(`Day ${day.day}: ${stop.name}`);
+
             console.warn(
               '[TRIPMATE MAP] Could not locate:',
               stop.name,
@@ -634,7 +763,7 @@ async function addMapToTrip(plan, destination) {
 
           const orderText = document.createElement('p');
           orderText.textContent =
-            `Stop ${stopIndex + 1} of ${locatedStops.length}`;
+            `Matched stop ${stopIndex + 1} of ${locatedStops.length}`;
 
           popupContent.append(
             title,
@@ -647,121 +776,4 @@ async function addMapToTrip(plan, destination) {
           new mapboxgl.Marker({ color })
             .setLngLat(item.coordinates)
             .setPopup(
-              new mapboxgl.Popup({ offset: 25 })
-                .setDOMContent(popupContent)
-            )
-            .addTo(map);
-
-          bounds.extend(item.coordinates);
-          totalFound++;
-        });
-
-        if (locatedStops.length >= 2) {
-          message.textContent =
-            `Calculating real walking route for day ${day.day}…`;
-
-          try {
-            const route = await getWalkingRoute(
-              locatedStops.map(item => item.coordinates)
-            );
-
-            const sourceId = `walking-route-${dayIndex}`;
-            const layerId = `walking-route-line-${dayIndex}`;
-
-            map.addSource(sourceId, {
-              type: 'geojson',
-              data: {
-                type: 'Feature',
-                properties: {
-                  day: day.day
-                },
-                geometry: route.geometry
-              }
-            });
-
-            map.addLayer({
-              id: layerId,
-              type: 'line',
-              source: sourceId,
-              layout: {
-                'line-join': 'round',
-                'line-cap': 'round'
-              },
-              paint: {
-                'line-color': color,
-                'line-width': 5,
-                'line-opacity': 0.9
-              }
-            });
-
-            const summary = document.createElement('span');
-
-            summary.textContent =
-              `Day ${day.day}: ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`;
-
-            summary.style.fontSize = '13px';
-            summary.style.padding = '7px 10px';
-            summary.style.borderRadius = '8px';
-            summary.style.background = '#f1f3f7';
-
-            routeSummary.append(summary);
-            totalRoutes++;
-
-          } catch (error) {
-            console.warn(
-              `Walking route failed for day ${day.day}:`,
-              error
-            );
-
-            const warning = document.createElement('span');
-
-            warning.textContent =
-              `Day ${day.day}: walking route unavailable`;
-
-            warning.style.fontSize = '13px';
-            warning.style.color = '#a15c00';
-
-            routeSummary.append(warning);
-          }
-
-        } else {
-          const note = document.createElement('span');
-
-          note.textContent =
-            `Day ${day.day}: not enough verified stops for a route`;
-
-          note.style.fontSize = '13px';
-          note.style.color = '#777';
-
-          routeSummary.append(note);
-        }
-      }
-
-      if (totalFound > 0) {
-        map.fitBounds(bounds, {
-          padding: 65,
-          maxZoom: 14
-        });
-
-        message.textContent =
-          `${totalFound} verified-looking places shown. ${totalRoutes} walking routes calculated. ${totalSkipped} stops could not be matched confidently.`;
-
-      } else {
-        message.textContent =
-          'No suitable places could be matched to the destination.';
-      }
-
-    } catch (error) {
-      console.error('[TRIPMATE MAP]', error);
-      message.textContent = error.message;
-    }
-  });
-}
-
-document.querySelector('#new-trip').addEventListener('click', () => {
-  results.hidden = true;
-
-  document.querySelector('#planner').scrollIntoView({
-    behavior: 'smooth'
-  });
-});
+              new mapboxgl.P
