@@ -1,4 +1,3 @@
-
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
   headers: {
@@ -53,6 +52,50 @@ const schema = {
 
 const log = (message, data = {}) => {
   console.info('[TRIPMATE]', message, data);
+};
+
+const normalizeName = (value) => String(value || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()
+  .replace(/\s+/g, ' ');
+
+const isRestaurantStop = (stop) => {
+  const text = [
+    stop?.time,
+    stop?.name,
+    stop?.details
+  ].join(' ').toLowerCase();
+
+  return /\b(lunch|dinner|breakfast|brunch|restaurant|cafe|café|bistro|pub|bar|food|meal|lunch spot|dinner spot|coffee)\b/i.test(text);
+};
+
+const findDuplicateRestaurants = (itinerary) => {
+  const seen = new Map();
+  const duplicates = [];
+
+  for (const day of itinerary.days || []) {
+    for (const stop of day.stops || []) {
+      if (!isRestaurantStop(stop)) continue;
+
+      const normalized = normalizeName(stop.name);
+      if (!normalized) continue;
+
+      if (seen.has(normalized)) {
+        duplicates.push({
+          name: stop.name,
+          firstDay: seen.get(normalized),
+          repeatedDay: day.day
+        });
+      } else {
+        seen.set(normalized, day.day);
+      }
+    }
+  }
+
+  return duplicates;
 };
 
 const parseItinerary = (text) => {
@@ -178,15 +221,22 @@ For rental cars, prefer practical loops or one-direction journeys. Only give sup
 For public transport, check official operators where possible. Never invent line numbers, departure times or connections.
 For walking and local transport, keep walking distances realistic and do not assume an unmentioned rental car.
 
-RESTAURANTS:
+RESTAURANTS - STRICT RULES:
 Restaurants are a major priority.
-Where suitable verified businesses exist, include one specific lunch and one specific dinner restaurant per day.
-Use actual business names, not generic descriptions.
-Look for independent restaurants, traditional local cuisine, regional specialties, family-run businesses and good-value places matching the budget.
-Check that the restaurant exists and that the source refers to that exact business.
-Its geographical suitability matters as much as its quality.
-If no suitable restaurant can be verified, say so instead of inventing one.
-Never invent ratings, addresses, prices, opening hours or booking availability.
+- Where suitable verified businesses exist, include one specific lunch and one specific dinner restaurant per day.
+- Use actual business names, not generic descriptions.
+- Look for independent restaurants, traditional local cuisine, regional specialties, family-run businesses and good-value places matching the budget.
+- Check that the restaurant exists and that the source refers to that exact business.
+- Its geographical suitability matters as much as its quality.
+- Lunch and dinner must be two different businesses.
+- NEVER recommend the same restaurant, cafe, bistro, pub or bar more than once during the entire trip.
+- Check restaurant names across ALL days, not just within one day.
+- Do not repeat a restaurant under a slightly different name or spelling.
+- Do not use the same cafe as both a lunch and dinner recommendation.
+- Choose restaurants close to the actual route, not merely somewhere in the same city.
+- Prefer a different suitable local business over repeating a famous place.
+- If no suitable restaurant can be verified, say so instead of inventing one.
+- Never invent ratings, addresses, prices, opening hours or booking availability.
 
 LOCAL DISCOVERY:
 Balance important highlights with less-known local places, independent cafes, markets, villages, nature and distinctive experiences.
@@ -247,6 +297,9 @@ FINAL CHECK:
 - Aim for 4-5 meaningful stops per day where practical.
 - Every day needs a clear geographical focus.
 - Restaurants must fit the actual route.
+- Lunch and dinner must be different businesses.
+- No restaurant or cafe may be repeated anywhere in the itinerary.
+- Compare all restaurant names across all days before returning the result.
 - Check every consecutive stop for unnecessary detours.
 - Consider accommodation as the start and end when provided.
 - Every stop needs a useful separate location field.
@@ -381,6 +434,19 @@ FINAL CHECK:
 
     return json(502, {
       error: 'The AI returned an incomplete itinerary. Please try again.'
+    });
+  }
+
+  const duplicateRestaurants = findDuplicateRestaurants(itinerary);
+
+  if (duplicateRestaurants.length > 0) {
+    log('Duplicate restaurants detected', {
+      duplicates: duplicateRestaurants,
+      responseId: raw?.id || null
+    });
+
+    return json(502, {
+      error: 'The AI selected the same restaurant more than once. Please generate the itinerary again.'
     });
   }
 
