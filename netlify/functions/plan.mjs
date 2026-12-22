@@ -54,13 +54,27 @@ const log = (message, data = {}) => {
   console.info('[TRIPMATE]', message, data);
 };
 
+// Latin letters that Unicode does not decompose into a base letter plus accent.
+const LETTER_FALLBACKS = {
+  'ł': 'l', 'ø': 'o', 'đ': 'd', 'ð': 'd', 'þ': 'th',
+  'ı': 'i', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe'
+};
+
+// Keeps letters from every script, so names such as "東京タワー" stay comparable.
 const normalizeName = (value) => String(value || '')
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
+  .normalize('NFC')
   .toLowerCase()
-  .replace(/[^a-z0-9]+/g, ' ')
-  .trim()
-  .replace(/\s+/g, ' ');
+  .replace(/[łøđðþıßæœ]/g, (letter) => LETTER_FALLBACKS[letter])
+  .replace(/&/g, ' and ')
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+  .trim();
+
+// Ignores spacing as well, so "Letna-Park" matches "Letnapark" and "Joe's" matches "Joes".
+const placeKey = (value) => normalizeName(value)
+  .replace(/^the /, '')
+  .replace(/ /g, '');
 
 const isRestaurantStop = (stop) => {
   const text = [
@@ -72,30 +86,57 @@ const isRestaurantStop = (stop) => {
   return /\b(lunch|dinner|breakfast|brunch|restaurant|cafe|café|bistro|pub|bar|food|meal|lunch spot|dinner spot|coffee)\b/i.test(text);
 };
 
-const findDuplicateRestaurants = (itinerary) => {
+const findDuplicates = (itinerary, shouldCheck) => {
   const seen = new Map();
   const duplicates = [];
 
   for (const day of itinerary.days || []) {
     for (const stop of day.stops || []) {
-      if (!isRestaurantStop(stop)) continue;
+      if (!shouldCheck(stop)) continue;
 
-      const normalized = normalizeName(stop.name);
-      if (!normalized) continue;
+      const key = placeKey(stop.name);
+      if (!key) continue;
 
-      if (seen.has(normalized)) {
+      if (seen.has(key)) {
         duplicates.push({
           name: stop.name,
-          firstDay: seen.get(normalized),
+          firstDay: seen.get(key),
           repeatedDay: day.day
         });
       } else {
-        seen.set(normalized, day.day);
+        seen.set(key, day.day);
       }
     }
   }
 
   return duplicates;
+};
+
+const findDuplicateRestaurants = (itinerary) =>
+  findDuplicates(itinerary, isRestaurantStop);
+
+// The accommodation is the one place a traveller legitimately returns to every day.
+const createAccommodationCheck = (accommodation) => {
+  const bases = new Set([
+    accommodation,
+    accommodation.split(',')[0],
+    'accommodation',
+    'hotel'
+  ].map(placeKey).filter(Boolean));
+
+  return (stop) => {
+    const name = normalizeName(stop?.name)
+      .replace(/^(?:(?:return|back|check in|check out|arrive|arrival|depart|departure|start|end|rest) )+/, '')
+      .replace(/^(?:to|at|from|in) /, '')
+      .replace(/^(?:your|the) /, '');
+
+    return bases.has(placeKey(name));
+  };
+};
+
+const findDuplicatePlaces = (itinerary, accommodation) => {
+  const isAccommodation = createAccommodationCheck(accommodation);
+  return findDuplicates(itinerary, (stop) => !isAccommodation(stop));
 };
 
 const parseItinerary = (text) => {
@@ -238,10 +279,26 @@ Restaurants are a major priority.
 - If no suitable restaurant can be verified, say so instead of inventing one.
 - Never invent ratings, addresses, prices, opening hours or booking availability.
 
+NO REPEATED PLACES - STRICT RULES:
+Every stop in the itinerary must be a different place. This applies to ALL stops on ALL days, not only restaurants: attractions, landmarks, viewpoints, cable cars, funiculars, gardens, parks, museums, galleries, churches, markets, neighborhoods, beaches, restaurants, cafes and bars.
+- Use each place as a stop at most once during the entire trip, including within the same day.
+- A different spelling, capitalization, accent, translation, abbreviation or local-language name is still the same place. Use one consistent name for each place.
+- Do not list a place again for a different activity, time of day, viewpoint or entrance. Combine everything worth doing there into its single stop.
+- List a cable car, funicular, ferry or similar ride once, even when the traveller rides it both ways. Describe the return ride in details.
+- Do not list the accommodation, an airport or a station as a stop merely to start, end or connect a day. Describe those transfers in summary or details.
+
+While planning, keep a running list of every place already used. Before adding a stop, compare it with that list. If the place is already used:
+1. Keep it only on the day where it fits the geographical route best.
+2. Replace the other occurrence with a different real place that you have verified through research and that is not used anywhere else in the itinerary.
+3. Choose the replacement from the same geographical cluster or directly along that day's route, between the previous and next stop, so it creates no detour or backtracking.
+4. Match the replacement to the traveller's interests, budget, pace, season and time of day. Replace a restaurant with another restaurant.
+5. Update that day's title, summary and transport details to match the replacement.
+6. If no suitable replacement can be verified, omit the stop. A shorter day is better than a repeated or invented place.
+
 LOCAL DISCOVERY:
 Balance important highlights with less-known local places, independent cafes, markets, villages, nature and distinctive experiences.
 Do not call somewhere a hidden gem without a reasonable basis.
-Avoid repeating attractions or restaurants across days.
+Use this variety to fill every day with different places.
 
 MAP PLACE VERIFICATION:
 Every stop must have a separate location field.
@@ -300,10 +357,12 @@ FINAL CHECK:
 - Lunch and dinner must be different businesses.
 - No restaurant or cafe may be repeated anywhere in the itinerary.
 - Compare all restaurant names across all days before returning the result.
+- List the names of ALL stops across ALL days and compare them. No attraction, landmark, cable car, garden, museum, restaurant or any other place may appear twice, even under a different spelling or translation.
+- Replace every repeated place with a different verified place that fits that day's route, or omit it. Then repeat this comparison, because an itinerary with any repeated place is rejected.
 - Check every consecutive stop for unnecessary detours.
 - Consider accommodation as the start and end when provided.
 - Every stop needs a useful separate location field.
-- Do not invent information or repeat places unnecessarily.
+- Do not invent information.
 - Clearly communicate uncertainty.
 - Accuracy and coherent routes matter more than the number of stops.
 - A shorter, practical day is better than a long day with unnecessary backtracking.`;
@@ -447,6 +506,19 @@ FINAL CHECK:
 
     return json(502, {
       error: 'The AI selected the same restaurant more than once. Please generate the itinerary again.'
+    });
+  }
+
+  const duplicatePlaces = findDuplicatePlaces(itinerary, brief.accommodation);
+
+  if (duplicatePlaces.length > 0) {
+    log('Duplicate places detected', {
+      duplicates: duplicatePlaces,
+      responseId: raw?.id || null
+    });
+
+    return json(502, {
+      error: 'The AI selected the same place more than once. Please generate the itinerary again.'
     });
   }
 
