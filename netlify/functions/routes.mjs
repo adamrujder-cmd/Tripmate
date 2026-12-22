@@ -1,195 +1,134 @@
-const json = (status, body) => new Response(JSON.stringify(body), {
-  status,
-  headers: {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store"
-  }
-});
-
-const GOOGLE_ROUTES_URL =
-  "https://routes.googleapis.com/directions/v2:computeRoutes";
-
-const FIELD_MASK =
-  "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline";
-
-function isValidPoint(point) {
-  return (
-    point &&
-    Number.isFinite(point.lat) &&
-    Number.isFinite(point.lng) &&
-    point.lat >= -90 &&
-    point.lat <= 90 &&
-    point.lng >= -180 &&
-    point.lng <= 180
-  );
-}
-
-function secondsFromDuration(value) {
-  const match = String(value || "").match(/^([\d.]+)s$/);
-  return match ? Number(match[1]) : null;
-}
-
-async function calculateLeg(origin, destination, travelMode, apiKey) {
-  const requestBody = {
-    origin: {
-      location: {
-        latLng: {
-          latitude: origin.lat,
-          longitude: origin.lng
-        }
-      }
-    },
-    destination: {
-      location: {
-        latLng: {
-          latitude: destination.lat,
-          longitude: destination.lng
-        }
-      }
-    },
-    travelMode,
-    polylineQuality: "OVERVIEW",
-    languageCode: "en"
-  };
-
-  const response = await fetch(GOOGLE_ROUTES_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Goog-Api-Key": apiKey,
-      "X-Goog-FieldMask": FIELD_MASK
-    },
-    body: JSON.stringify(requestBody),
-    signal: AbortSignal.timeout(20000)
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    const message =
-      data?.error?.message ||
-      `Google Routes API returned HTTP ${response.status}`;
-
-    throw new Error(message);
-  }
-
-  const route = data.routes?.[0];
-
-  if (!route) {
-    throw new Error("Google could not find a route for this section.");
-  }
-
-  return {
-    distanceMeters: route.distanceMeters ?? null,
-    durationSeconds: secondsFromDuration(route.duration),
-    encodedPolyline: route.polyline?.encodedPolyline ?? null
-  };
-}
-
-export default async (request) => {
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204 });
-  }
-
-  if (request.method !== "POST") {
-    return json(405, { error: "Method not allowed." });
+export async function handler(event) {
+  if (event.httpMethod !== "POST") {
+    return {
+      statusCode: 405,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ error: "Method not allowed" })
+    };
   }
 
   const apiKey = process.env.GOOGLE_ROUTES_API_KEY;
 
   if (!apiKey) {
-    console.error("[TRIPMATE ROUTES] Missing GOOGLE_ROUTES_API_KEY");
-
-    return json(503, {
-      error: "Google Routes is not configured in Netlify."
-    });
+    return {
+      statusCode: 500,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ error: "Google Routes API key is not configured" })
+    };
   }
-
-  let input;
 
   try {
-    input = await request.json();
-  } catch {
-    return json(400, {
-      error: "Invalid JSON request."
-    });
-  }
+    const body = JSON.parse(event.body || "{}");
+    const points = body.points;
+    const mode = body.mode || "WALK";
 
-  const points = input.points;
-  const requestedMode = String(input.mode || "").toUpperCase();
+    if (!Array.isArray(points) || points.length < 2 || points.length > 25) {
+      return {
+        statusCode: 400,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ error: "Provide between 2 and 25 route points" })
+      };
+    }
 
-  const allowedModes = new Set(["DRIVE", "WALK", "TRANSIT"]);
+    if (!["DRIVE", "WALK", "TRANSIT"].includes(mode)) {
+      return {
+        statusCode: 400,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ error: "Unsupported travel mode" })
+      };
+    }
 
-  if (!allowedModes.has(requestedMode)) {
-    return json(400, {
-      error: "Unsupported travel mode. Use DRIVE, WALK or TRANSIT."
-    });
-  }
+    const legs = [];
 
-  if (!Array.isArray(points) || points.length < 2) {
-    return json(400, {
-      error: "At least two route points are required."
-    });
-  }
+    for (let i = 0; i < points.length - 1; i++) {
+      const start = points[i];
+      const end = points[i + 1];
 
-  if (points.length > 25) {
-    return json(400, {
-      error: "A route can contain at most 25 points."
-    });
-  }
+      const validPoint = p =>
+        Number.isFinite(Number(p?.lat)) &&
+        Number.isFinite(Number(p?.lng));
 
-  if (!points.every(isValidPoint)) {
-    return json(400, {
-      error: "One or more route coordinates are invalid."
-    });
-  }
+      if (!validPoint(start) || !validPoint(end)) {
+        throw new Error("Invalid route coordinates");
+      }
 
-  const legs = [];
-  let totalDistanceMeters = 0;
-  let totalDurationSeconds = 0;
-
-  for (let index = 0; index < points.length - 1; index++) {
-    try {
-      const result = await calculateLeg(
-        points[index],
-        points[index + 1],
-        requestedMode,
-        apiKey
+      const response = await fetch(
+        "https://routes.googleapis.com/directions/v2:computeRoutes",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask": "routes.distanceMeters,routes.duration"
+          },
+          body: JSON.stringify({
+            origin: {
+              location: {
+                latLng: {
+                  latitude: Number(start.lat),
+                  longitude: Number(start.lng)
+                }
+              }
+            },
+            destination: {
+              location: {
+                latLng: {
+                  latitude: Number(end.lat),
+                  longitude: Number(end.lng)
+                }
+              }
+            },
+            travelMode: mode
+          }),
+          signal: AbortSignal.timeout(20000)
+        }
       );
 
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error?.message || `Google Routes API error: ${response.status}`
+        );
+      }
+
+      const route = result.routes?.[0];
+
+      if (!route) {
+        throw new Error(`No route found for leg ${i + 1}`);
+      }
+
       legs.push({
-        fromIndex: index,
-        toIndex: index + 1,
-        ...result
-      });
-
-      if (result.distanceMeters !== null) {
-        totalDistanceMeters += result.distanceMeters;
-      }
-
-      if (result.durationSeconds !== null) {
-        totalDurationSeconds += result.durationSeconds;
-      }
-    } catch (error) {
-      console.error("[TRIPMATE ROUTES] Route leg failed:", {
-        leg: index + 1,
-        mode: requestedMode,
-        message: error.message
-      });
-
-      return json(502, {
-        error: `Could not calculate route section ${index + 1}: ${error.message}`,
-        failedLeg: index + 1,
-        mode: requestedMode
+        distanceMeters: route.distanceMeters || 0,
+        duration: route.duration || "0s"
       });
     }
+
+    const totalDistanceMeters = legs.reduce(
+      (sum, leg) => sum + leg.distanceMeters,
+      0
+    );
+
+    const totalDurationSeconds = legs.reduce(
+      (sum, leg) => sum + Number.parseInt(leg.duration, 10),
+      0
+    );
+
+    return {
+      statusCode: 200,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode,
+        legs,
+        totalDistanceMeters,
+        totalDurationSeconds
+      })
+    };
+  } catch (error) {
+    return {
+      statusCode: 500,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ error: error.message || "Route calculation failed" })
+    };
   }
-
-  return json(200, {
-    mode: requestedMode,
-    legs,
-    totalDistanceMeters,
-    totalDurationSeconds
-  });
-};
-
+}
