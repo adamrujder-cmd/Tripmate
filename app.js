@@ -137,14 +137,14 @@ async function loadGoogleMaps() {
   window.__tripmateGoogleMapsPromise = (async () => {
     const configResponse = await fetch('/.netlify/functions/maps-config', {cache:'no-store'});
     const config = await readJson(configResponse);
-    if (!configResponse.ok || !config.browserApiKey) {
+    if (!configResponse.ok || !config.apiKey) {
       throw new Error(config.error || 'Google Maps browser key is not configured in Netlify.');
     }
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(config.browserApiKey)}&v=weekly&loading=async`;
+      window.__tripmateGoogleMapsReady = resolve;
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(config.apiKey)}&v=weekly&loading=async&callback=__tripmateGoogleMapsReady`;
       script.async = true;
-      script.onload = resolve;
       script.onerror = () => reject(new Error('Google Maps could not be loaded. Check the browser API key and its restrictions.'));
       document.head.append(script);
     });
